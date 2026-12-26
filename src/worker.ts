@@ -1,0 +1,119 @@
+/** The front door: sign-in, the page, its API, and the connector bots use. */
+import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { Center, type Env, type Result } from "./center.ts";
+import { mcp } from "./mcp.ts";
+
+export { Center };
+type AppEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
+
+const center = (env: Env) => env.CENTER.get(env.CENTER.idFromName("me"));
+const COOKIE = "__Host-control-center";
+const cookie = (r: Request) => r.headers.get("Cookie")?.match(new RegExp(`${COOKIE}=([\\w-]+)`))?.[1] ?? "";
+const setCookie = (v: string, age: number) => `${COOKIE}=${v}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
+const who = (r: Request) => r.headers.get("CF-Connecting-IP") ?? "local";
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+async function api(request: Request, env: AppEnv, path: string): Promise<Response> {
+  const c = center(env), url = new URL(request.url), post = request.method === "POST";
+  // Only this app's own page may change anything.
+  if (post && request.headers.get("Origin") !== url.origin) return json({ error: "Not allowed." }, 403);
+  const d: Record<string, any> = post ? await request.json<Record<string, any>>().catch(() => ({})) : {};
+  const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
+  const out = (r: Result<unknown>) => (r.ok ? json(r.value ?? { ok: true }) : json({ error: r.error }, 400));
+
+  if (post && path === "sign-in") {
+    const r = await c.signIn(s("password"), who(request));
+    return r.ok ? json({ ok: true }, 200, { "Set-Cookie": setCookie(r.value, 90 * 86400) }) : json({ error: r.error }, 400);
+  }
+  if (!(await c.signedIn(cookie(request)))) return json({ error: "Sign in again.", signIn: true, setPassword: (env.APP_PASSWORD ?? "").length < 12 }, 401);
+
+  if (!post) switch (path) {
+    case "state": return json(await c.state());
+    case "messages": return json(await c.messages(url.searchParams.get("bot") ?? ""));
+    case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
+    case "push-key": return json({ key: await c.pushKey() });
+  }
+  else switch (path) {
+    case "sign-out": await c.signOut(cookie(request)); return json({ ok: true }, 200, { "Set-Cookie": setCookie("", 0) });
+    case "refresh": return out(await c.refresh());
+    case "repo": return out(await c.connectRepo(s("repo"), s("token")));
+    case "send": return out(await c.send(s("bot"), s("agent"), s("text")));
+    case "new-chat": await c.newChat(s("bot")); return json({ ok: true });
+    case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
+    case "bot-connect": return out(await c.connectBot(s("id"), s("url"), s("key")));
+    case "bot-disconnect": await c.disconnectBot(s("id")); return json({ ok: true });
+    case "bot-add": return out(await c.addBot(s("name"), s("kind"), s("home")));
+    case "bot-remove": await c.removeBot(s("id")); return json({ ok: true });
+    case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
+    case "phone-remove": await c.removePhone(s("endpoint")); return json({ ok: true });
+    case "alert": await c.setAlert(s("kind"), d.on === true); return json({ ok: true });
+    case "break": return out(await c.addBreak(s("what")));
+    case "fix": return out(await c.fixBreak(Number(d.id), s("fix")));
+    case "reopen": await c.reopenBreak(Number(d.id)); return json({ ok: true });
+  }
+  return json({ error: "Not found." }, 404);
+}
+
+/** The page where you let a bot connect. The password is asked every time, because this hands out access. */
+async function authorize(request: Request, env: AppEnv): Promise<Response> {
+  const oauth = env.OAUTH_PROVIDER;
+  const page = (inner: string, headers: Headers, status = 200) => {
+    headers.set("Content-Type", "text/html; charset=utf-8");
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect to Control Center</title><style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:400px;margin:12vh auto;padding:0 20px}h1{font-size:22px;line-height:1.25}input{font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #8886;border-radius:8px;margin:6px 0 16px}button{font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid #8886;background:none;color:inherit;margin-right:8px}button[value=yes]{background:light-dark(#18181b,#f4f4f5);color:light-dark(#fff,#18181b)}.e{color:light-dark(#d4183d,#fb7185)}</style>${inner}</html>`, { status, headers });
+  };
+  const show = async (req: Awaited<ReturnType<OAuthHelpers["parseAuthRequest"]>>, error = "") => {
+    const d = await oauth.describeConsent(req), c = await oauth.beginConsent(req);
+    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, pick up your messages and reply to you. It could not send messages to your other bots.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
+<form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><label>Control Center password<input type="password" name="password" autocomplete="current-password" autofocus></label>${error && `<p class="e" role="alert">${esc(error)}</p>`}<button name="go" value="yes">Allow</button><button name="go" value="no">Cancel</button></form>`, c.headers, error ? 400 : 200);
+  };
+  try {
+    if (request.method !== "POST") return await show(await oauth.parseAuthRequest(request));
+    const form = await request.formData(), handle = String(form.get("handle") ?? "");
+    if (form.get("go") !== "yes") return new Response(null, { status: 302, headers: (await oauth.denyConsent(request, handle)).headers });
+    const ok = await center(env).signIn(String(form.get("password") ?? ""), who(request));
+    const approved = await oauth.approveConsent(request, handle, {});
+    if (!ok.ok) return await show(approved.request, ok.error);
+    const { redirectTo } = await oauth.completeAuthorization({ request: approved.request, userId: "me", metadata: {}, scope: approved.request.scope, props: {} });
+    approved.headers.set("Location", redirectTo);
+    return new Response(null, { status: 302, headers: approved.headers });
+  } catch (e) {
+    if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
+    if (e instanceof AuthorizationError || e instanceof CimdFetchError) return page("<h1>This request expired or isn't valid</h1><p>Go back to the app you were connecting and start again.</p>", new Headers(), 400);
+    throw e;
+  }
+}
+
+const app = {
+  async fetch(request: Request, env: AppEnv): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/authorize") return authorize(request, env);
+    if (pathname.startsWith("/api/")) return api(request, env, pathname.slice(5));
+    const asset = await env.ASSETS.fetch(request), res = new Response(asset.body, asset);
+    res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.headers.set("X-Content-Type-Options", "nosniff");
+    res.headers.set("Referrer-Policy", "no-referrer");
+    return res;
+  },
+};
+const connector = { fetch: (request: Request, env: AppEnv) => mcp(request, center(env)) };
+
+// The connector's address is part of every key it hands out, so there is one provider per address.
+const providers = new Map<string, OAuthProvider<AppEnv>>();
+function provider(origin: string) {
+  let p = providers.get(origin);
+  if (!p) providers.set(origin, p = new OAuthProvider<AppEnv>({
+    apiRoute: "/mcp", apiHandler: connector as any, defaultHandler: app as any,
+    authorizeEndpoint: "/authorize", tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
+    scopesSupported: ["control-center", "offline_access"], requiredScopes: ["control-center"],
+    resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+    clientIdMetadataDocumentEnabled: true, refreshTokenTTL: 180 * 86400,
+  }));
+  return p;
+}
+
+export default {
+  fetch: (request: Request, env: AppEnv, ctx: ExecutionContext) => provider(new URL(request.url).origin).fetch(request, env, ctx),
+  async scheduled(_: ScheduledController, env: AppEnv) { await center(env).refresh(); },
+} satisfies ExportedHandler<AppEnv>;

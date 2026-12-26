@@ -1,0 +1,151 @@
+/** Works out what each agent is, when it runs and what it reads, from the files in the agents repo. */
+import type { Bot } from "./bots.ts";
+
+export type Read = { category: string; name: string; words: number };
+export type Agent = {
+  name: string; bot: string; description: string; runs: string; draft: boolean; words: number;
+  reads: Read[]; missing: string[]; queue: number;
+};
+export type Item = {
+  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string;
+};
+export type Scan = { agents: Agent[]; queue: Item[] };
+
+const APPS: [string, RegExp][] = [
+  ["Attio", /\bAttio\b/], ["Gmail", /\bGmail\b/], ["OneDrive", /\bOneDrive\b|Microsoft 365/],
+  ["Google Calendar", /Google Calendar/], ["Google Drive", /Google Drive/], ["Slack", /\bSlack\b/],
+  ["Calendly", /\bCalendly\b/], ["Firecrawl", /\bFirecrawl\b/], ["Notion", /\bNotion\b/],
+  ["LinkedIn", /linkedin\.com/], ["X", /(?<![\w.])x\.com/], ["Luma", /\bLuma\b/], ["Web search", /\bweb search\b/i],
+];
+// Where a file sits says what it is for.
+const CATEGORY: Record<string, string> = {
+  hooks: "Rules and gates", skills: "How-to", tools: "Scripts", plugins: "Scripts", data: "Live state",
+};
+const FILE_REF = /`(?:\$A\/)?((?:[\w.-]+\/)+[\w.-]+\.(?:md|json|csv|py|html|tsx|yaml|yml|toml))`/g;
+const REPO_REF = /github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?(?=[`/)\s,])/g;
+
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replaceAll("`", "").trim();
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function front(text: string): [Record<string, string>, string] {
+  const m = text.match(/^---\n([\s\S]*?)\n---\n/);
+  if (!m) return [{}, text];
+  const rows = m[1].split("\n").flatMap((l) => { const p = l.match(/^([\w-]+):(.*)$/); return p ? [[p[1], p[2].trim()]] : []; });
+  return [Object.fromEntries(rows), text.slice(m[0].length)];
+}
+
+/** The README's agent table, keyed by folder name. */
+function table(readme: string): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  let head: string[] | null = null;
+  for (const line of readme.split("\n")) {
+    if (!line.startsWith("|")) { head = null; continue; }
+    const cells = line.trim().replace(/^\||\|$/g, "").split("|").map(plain);
+    if (!head) head = cells.map((c) => c.toLowerCase());
+    else if (head.includes("folder") && cells.length === head.length && !/^[-: ]*$/.test(cells[0])) {
+      const row = Object.fromEntries(head.map((h, i) => [h, cells[i]]));
+      out[row.folder.replace(/\/$/, "").split("/").pop()!] = row;
+    }
+  }
+  return out;
+}
+
+function whichBot(bots: Bot[], fallback: string, ...texts: string[]): string {
+  const longest = bots.filter((b) => b.id !== fallback).sort((a, b) => b.name.length - a.name.length);
+  for (const t of texts) for (const b of longest) if (new RegExp(`\\b${escape(b.name)}\\b`, "i").test(t)) return b.id;
+  return fallback;
+}
+
+function reads(folder: string, files: Map<string, string>, text: string, own: string): [Read[], string[]] {
+  const found = new Map<string, Read>(), missing = new Set<string>();
+  for (const [, ref] of text.matchAll(FILE_REF)) {
+    const parts = ref.split("/"), top = parts[0] === "agents" && parts.length > 3 ? parts[2] : parts[0];
+    const hit = [`${folder}/${ref}`, ref].find((p) => files.has(p));
+    if (hit) found.set(hit, { category: CATEGORY[top] ?? "Notes", name: hit, words: hit.endsWith(".md") ? words(files.get(hit)!) : 0 });
+    else if (CATEGORY[top]) missing.add(ref);
+  }
+  for (const [, r] of text.matchAll(REPO_REF)) if (r.toLowerCase() !== own.toLowerCase()) found.set(r, { category: "Other repos", name: r, words: 0 });
+  for (const [app, re] of APPS) if (re.test(text)) found.set(app, { category: "Apps and web", name: app, words: 0 });
+  return [[...found.values()].sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)), [...missing].sort()];
+}
+
+function items(folder: string, agent: string, files: Map<string, string>): Item[] {
+  return [...files].filter(([p]) => p.startsWith(`${folder}/data/queue/`) && p.endsWith(".json")).flatMap(([p, raw]) => {
+    let d: Record<string, unknown>;
+    try { d = JSON.parse(raw); } catch { return []; }
+    if (!d || typeof d !== "object" || Array.isArray(d)) return [];
+    const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
+    const file = p.split("/").pop()!.replace(/\.json$/, "");
+    return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
+      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft") }];
+  });
+}
+
+export function scan(files: Map<string, string>, bots: Bot[], fallback: string, repo: string): Scan {
+  const rows = table(files.get("README.md") ?? "");
+  const agents: Agent[] = [], queue: Item[] = [];
+  for (const path of [...files.keys()].sort()) {
+    const name = path.match(/^agents\/([^/_.][^/]*)\/instructions\.md$/)?.[1];
+    if (!name) continue;
+    const folder = `agents/${name}`, row = rows[name] ?? {}, [meta, body] = front(files.get(path)!);
+    const more = [...files].filter(([p]) => new RegExp(`^${escape(folder)}/(hooks|skills)/[^/]+\\.md$`).test(p)).map(([, t]) => t);
+    const [r, missing] = reads(folder, files, [body, ...more].join("\n"), repo);
+    const open = items(folder, name, files);
+    queue.push(...open);
+    agents.push({
+      name, bot: whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
+      runs: row.runs ?? "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length,
+    });
+  }
+  const rank: Record<string, number> = { red: 0, amber: 1, green: 2 };
+  queue.sort((a, b) => (rank[a.rag] ?? 3) - (rank[b.rag] ?? 3) || a.added.localeCompare(b.added));
+  return { agents, queue };
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** "CRON_TZ=America/Toronto 47 6 * * 2-6" -> "Tue-Sat 6:47 AM Toronto". Anything unusual stays as it is. */
+export function schedule(cron: string): string {
+  const m = cron.trim().match(/^(?:CRON_TZ=(\S+)\s+)?(\d+) (\d+(?:,\d+)*) (\*|\d+) \* (\*|\d(?:[-,]\d)*)$/);
+  if (!m) return cron;
+  const [, zone, minute, hours, date, days] = m;
+  const at = hours.split(",").map((h) => `${+h % 12 || 12}:${minute.padStart(2, "0")} ${+h < 12 ? "AM" : "PM"}`).join(", ");
+  const when = date !== "*" ? `Monthly on day ${date}` : days === "*" ? "Daily" : days.replace(/\d/g, (d) => DAYS[+d % 7]);
+  return `${when} ${at} ${zone ? zone.split("/").pop()!.replaceAll("_", " ") : "UTC"}`;
+}
+
+export type Routine = {
+  id: string; bot: string; name: string; schedule: string; enabled: boolean; nextRun: string; lastRun: string; lastStatus: string; apps: string[]; prompt: string;
+};
+export type Finding = { level: "fix" | "look" | "save"; title: string; detail: string };
+const n = (c: number, w: string) => `${c} ${w}${c === 1 ? "" : "s"}`;
+
+/** What is wrong, worth a look, or wasting tokens. Pure, so it is easy to test. */
+export function findings(s: Scan, routines: Routine[], routinesSeen: string, now = Date.now()): Finding[] {
+  const out: Finding[] = [], known = new Set(routines.map((r) => r.name.toLowerCase())), synced = new Set(routines.map((r) => r.bot));
+  // Duet's routines come back in the same list as Claude's, so either one counts for both.
+  if (synced.has("claude") || synced.has("duet")) synced.add("claude").add("duet");
+  if (routinesSeen && now - Date.parse(routinesSeen) > 3 * 864e5)
+    out.push({ level: "look", title: "The routine list is getting old", detail: "Refresh it from Overview so missed runs show up." });
+  for (const r of routines) {
+    if (r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus))
+      out.push({ level: "fix", title: `${r.name} did not finish its last run`, detail: `Its last status was ${r.lastStatus}.` });
+    if (!r.enabled) out.push({ level: "look", title: `${r.name} is paused`, detail: "Nothing will run until you turn it back on." });
+    const named = r.apps.filter((a) => new RegExp(`(?<!@)\\b${escape(a)}\\b`, "i").test(r.prompt)).length;
+    if (r.apps.length >= 4 && named < r.apps.length / 2)
+      out.push({ level: "look", title: `${r.name} can reach ${r.apps.length} apps`, detail: `Its prompt names ${named} of them. Check its instructions, then disconnect any it never uses: ${r.apps.join(", ")}.` });
+  }
+  const cutoff = new Date(now - 7 * 864e5).toISOString().slice(0, 10);
+  for (const a of s.agents) {
+    if (synced.has(a.bot)) for (const [, name] of a.runs.matchAll(/"([^"]+)"/g)) if (!known.has(name.toLowerCase())) {
+      const detail = `Its README row says it runs as "${name}", but no routine has that name.`;
+      out.push(a.draft ? { level: "look", title: `${a.name} is a draft with no schedule yet`, detail } : { level: "fix", title: `${a.name} has no live schedule`, detail });
+    }
+    if (a.missing.length) out.push({ level: "look", title: `${a.name} points to ${n(a.missing.length, "file")} I can't find`, detail: a.missing.join(", ") });
+    if (a.words > 2500) out.push({ level: "save", title: `${a.name} has long instructions`, detail: `${a.words.toLocaleString("en")} words are read on every run. Moving rarely used parts to their own files saves tokens each time.` });
+    const old = s.queue.filter((i) => i.agent === a.name && i.added && i.added.slice(0, 10) < cutoff).map((i) => i.added.slice(0, 10)).sort();
+    if (old.length) out.push({ level: "look", title: `${a.name} has ${n(old.length, "item")} waiting over a week`, detail: `The oldest is from ${old[0]}.` });
+  }
+  const order = { fix: 0, look: 1, save: 2 };
+  return out.sort((a, b) => order[a.level] - order[b.level]);
+}

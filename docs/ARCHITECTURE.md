@@ -1,33 +1,27 @@
 # Architecture
 
 ```
-agent repos (files)      vendor command-line tools      bots, over MCP
-        |                          |                          |
-     scan.py                 adapters/*.py                  mcp.py
-        \__________________________|__________________________/
-                                core.py  <->  store.py (SQLite, home folder)
-                               /       \
-                           cli.py     server.py + web/index.html
+phone or browser ──> worker.ts ──> center.ts ──> bots.ts ──> Claude, Grok Bot, other bots
+                        ^              │  ├────> push.ts ──> phone notification
+bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents repo on GitHub
+                                    SQLite
 ```
+
+- `worker.ts` is the only way in: sign-in, page, API and connector sign-in.
+- `center.ts` is one Durable Object with its own SQLite database. It holds all state.
+- `scan.ts` is pure: files in, agents and findings out.
+- `public/` is the page. It has no framework and no build step.
 
 ## Rules that keep it cheap to maintain
 
-1. **Vendor details stay in one file each.** Only `adapters/claude.py` knows Claude's options. When a vendor changes something, that one file changes.
-2. **Use the vendor's own signed-in tool.** No copied cookies, private web addresses or shared logins. Those break often and can put an account at risk.
-3. **When unsure about billing, refuse.** See `guard.py` and each adapter's `check`.
-4. **Files are the source of truth for agents.** The scan reads them fresh, so there is no second copy to keep in step.
-5. **Private things live in the home folder.** The repo must always be safe to share.
-6. **No required packages.** Only the MCP server uses one, and it is optional.
+1. **Vendor details stay in `bots.ts`.** When a vendor changes something, that one file changes.
+2. **Use official routes only.** No copied cookies or private web addresses. Those break often and can put an account at risk.
+3. **Never call a paid AI API.**
+4. **Files are the source of truth for agents.** The app reads the repo and never writes to it.
+5. **Bots can answer you, not each other.** No connector tool sends a message to another bot.
+6. **Keys go in, never out.** The page only learns whether a bot is connected.
+7. **Private things stay out of this repo**, so it can be shared.
 
 ## Add a bot
 
-- **It has a command-line tool:** add `adapters/<name>.py` with a `CommandAdapter`. Write `check` and `send`, and `usage` if it reports limits. List its paid keys in `guard.py` and add it to `ADAPTERS`.
-- **It has none:** add a `[bots.<name>]` block to your settings with `adapter = "link"`. No code needed.
-
-## What each direction uses
-
-| Direction | How |
-|---|---|
-| You to a bot | The vendor's command-line tool |
-| A bot to Control Center | MCP. The bot calls us; we can't call it |
-| Agent files to Control Center | Read from disk |
+Most need no code: use **Settings, Add another bot** and choose webhook, checks in, or copy and open. Add a new `Kind` in `bots.ts` only when a vendor needs its own headers or message shape.
