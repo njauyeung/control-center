@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "control-center"
+version = "0.1.0"
+description = "See, message and audit every AI bot you run, from one place, on the plans you already pay for."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]
+
+[project.scripts]
+cctl = "control_center.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+control_center = ["web/*"]
