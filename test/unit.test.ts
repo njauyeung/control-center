@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkLink, DEFAULT_BOTS, deliver, UserError } from "../src/bots.ts";
+import { DEFAULT_BOTS } from "../src/bots.ts";
+import { checkLink, checkWhen, describe, fire, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
 import { findings, type Routine, scan, schedule } from "../src/scan.ts";
 
@@ -38,19 +39,32 @@ test("writes schedules in plain words", () => {
   assert.equal(schedule("*/5 * * * *"), "*/5 * * * *");
 });
 
+const link = "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire";
 test("refuses anything that would bill per use", () => {
-  const fire = "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire";
-  assert.throws(() => checkLink("claude", fire, "sk-ant-api03-x"), UserError);
-  assert.throws(() => checkLink("claude", "https://api.anthropic.com/v1/messages", "sk-ant-oat01-x"), UserError);
-  assert.throws(() => checkLink("webhook", "http://x.test/a", "k"), UserError);
-  assert.equal(checkLink("claude", fire, "Authorization: Bearer sk-ant-oat01-x").key, "sk-ant-oat01-x");
+  assert.throws(() => checkLink(link, "sk-ant-api03-x"), UserError);
+  assert.throws(() => checkLink("https://api.anthropic.com/v1/messages", "sk-ant-oat01-x"), UserError);
+  assert.equal(checkLink(link, "Authorization: Bearer sk-ant-oat01-x").key, "sk-ant-oat01-x");
 });
 
-test("explains a refused message", async () => {
+test("explains a refused run", async () => {
   const reply = (status: number) => (async () => new Response("{}", { status })) as unknown as typeof fetch;
-  const m = { id: "1", bot: "b", agent: "", text: "hi", recent: [] };
-  await assert.rejects(deliver("webhook", { url: "https://x.test", key: "k" }, m, reply(401)), /key was refused/);
-  await assert.rejects(deliver("webhook", { url: "https://x.test", key: "k" }, m, reply(429)), /limit/);
+  const run = { run_id: "1", job: "b", instructions: "hi", context: "", known_problems: [] };
+  await assert.rejects(fire({ url: link, key: "k" }, run, reply(401)), /refused the token/);
+  await assert.rejects(fire({ url: link, key: "k" }, run, reply(429)), /limit/);
+  await assert.rejects(fire({ url: link, key: "k" }, { ...run, context: "x".repeat(66_000) }, reply(200)), /too long/);
+});
+
+test("works out when a job is next due, across clock changes", () => {
+  const next = (cron: string, after: string) => new Date(nextRun(fromCron(cron), Date.parse(after))).toISOString();
+  assert.equal(next("CRON_TZ=America/Toronto 47 6 * * 2-6", "2026-12-27T18:00:00Z"), "2026-12-29T11:47:00.000Z");
+  assert.equal(next("CRON_TZ=America/Toronto 47 6 * * 2-6", "2026-12-29T11:47:00Z"), "2026-12-30T11:47:00.000Z");
+  assert.equal(next("CRON_TZ=America/Toronto 47 19 1 * *", "2026-12-27T18:00:00Z"), "2027-01-02T00:47:00.000Z");
+  assert.equal(next("CRON_TZ=America/Toronto 0 9 * * *", "2027-03-13T15:00:00Z"), "2027-03-14T13:00:00.000Z");
+  assert.equal(next("CRON_TZ=America/Toronto 0 9 * * *", "2027-11-06T14:00:00Z"), "2027-11-07T14:00:00.000Z");
+  assert.equal(nextRun(checkWhen({}), 0), 0);
+  assert.equal(describe(fromCron("CRON_TZ=America/Toronto 47 6 * * 2-6")), "Tue-Sat 6:47 AM Toronto");
+  assert.throws(() => fromCron("*/5 * * * *"), UserError);
+  assert.throws(() => checkWhen({ days: [1], time: "25:00" }), UserError);
 });
 
 test("signs notifications correctly and only sends to real services", async () => {

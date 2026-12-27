@@ -24,7 +24,7 @@ after(async () => { await bot?.close(); await app.mf.dispose(); });
 
 test("nothing works before signing in", async () => {
   assert.equal((await app.call("state")).status, 401);
-  assert.equal((await app.call("send", { bot: "claude", text: "hi" })).status, 401);
+  assert.equal((await app.call("job-run", { id: "1" })).status, 401);
   assert.equal((await app.call("sign-in", { password: "wrong" })).status, 400);
   assert.equal((await app.call("sign-in", { password: PASSWORD }, { Origin: "https://evil.test" })).status, 403);
   assert.equal((await app.call("sign-in", { password: PASSWORD })).status, 200);
@@ -37,35 +37,60 @@ test("reads the agents repo", async () => {
   assert.deepEqual([s.agents[0].name, s.agents[0].missing, s.queue[0].title, s.repo], ["jobs", [], "Apply", "me/agents"]);
 });
 
-test("a message goes out on the plan, and the answer comes back", async () => {
-  assert.match((await app.call("send", { bot: "claude", text: "hi" })).body.error, /Connect Claude/);
-  await app.call("bot-connect", { id: "claude", url: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", key: "sk-ant-oat01-secret" });
-  await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
-  assert.equal((await app.call("send", { bot: "claude", agent: "jobs", text: "How many jobs?" })).status, 200);
-  const out = app.sent.findLast((x) => x.url.includes("anthropic"))!;
-  assert.equal(out.headers.authorization, "Bearer sk-ant-oat01-secret");
-  const { command_id, message, agent } = JSON.parse(JSON.parse(out.body).text);
-  assert.deepEqual([message, agent], ["How many jobs?", "jobs"]);
+const tool = async (name: string, args: object) => ((await bot.callTool({ name, arguments: args as any })).content as any)[0].text as string;
+const state = async () => (await app.call("state")).body;
+const lastRun = () => { const x = app.sent.findLast((x) => x.url.includes("anthropic"))!; return { key: x.headers.authorization, ...JSON.parse(JSON.parse(x.body).text) }; };
 
+test("Claude connects, and each model is tested before use", async () => {
   assert.equal(await connect(app.url, "wrong password"), "");
   const key = await connect(app.url, PASSWORD);
   assert.ok(key);
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
   assert.equal((await bot.listTools()).tools.length, 8);
-  const nudges = () => app.sent.filter((x) => x.url.includes("push.apple")).length, was = nudges();
-  await bot.callTool({ name: "reply", arguments: { command_id, text: "One." } });
-  const [m] = (await app.call("messages?bot=claude")).body;
-  assert.deepEqual([m.reply, m.status, m.watch], ["One.", "done", "https://claude.ai/code/session_1"]);
-  assert.equal(nudges(), was + 1);
-  assert.equal((await app.call("notices")).body[0].title, "Claude replied");
+  await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
+  const url = (n: string) => `https://api.anthropic.com/v1/claude_code/routines/${n}/fire`;
+  assert.equal((await app.call("runner", { model: "opus", url: url("trig_o"), key: "sk-ant-oat01-opus" })).status, 200);
+  assert.match((await app.call("runner", { model: "haiku", url: url("trig_o"), key: "k" })).body.error, /needs its own/);
+  await app.call("runner", { model: "sonnet", url: url("trig_s"), key: "sk-ant-oat01-sonnet" });
+  await app.call("runner-test", { model: "opus" });
+  assert.ok((await state()).runners.every((r: any) => !r.tested));
+  await tool("finish_run", { run_id: lastRun().run_id, status: "ok", summary: "my-agents" });
+  assert.ok((await state()).runners.find((r: any) => r.model === "opus").tested);
+  assert.ok(app.sent.some((x) => x.url.includes("push.apple")));
 });
 
-test("a bot that checks in gets each message once", async () => {
-  await app.call("send", { bot: "duet", text: "Morning" });
-  const take = async () => JSON.parse(((await bot.callTool({ name: "get_messages", arguments: { bot: "duet" } })).content as any)[0].text);
-  assert.equal((await take())[0].message, "Morning");
-  assert.deepEqual(await take(), []);
+test("a suggested job stays off until the owner turns it on, and pausing is immediate", async () => {
+  const suggest = { name: "Dashboard", model: "opus", instructions: "Build it.", cron_expression: "CRON_TZ=America/Toronto 47 6 * * 2-6", origin: "trig_old" };
+  assert.match(await tool("save_job", suggest), /switched off/);
+  assert.match(await tool("save_job", suggest), /already/);
+  let [j] = (await state()).jobs;
+  assert.deepEqual([j.on, j.next, j.schedule], [false, "", "Tue-Sat 6:47 AM Toronto"]);
+  await app.call("job-turn", { id: j.id, on: true });
+  [j] = (await state()).jobs;
+  assert.ok(j.on && Date.parse(j.next) > Date.now());
+  assert.match((await app.call("job-save", { id: j.id, model: "sonnet" })).body.error, /Test Sonnet/);
+  await app.call("job-turn", { id: j.id, on: false });
+  [j] = (await state()).jobs;
+  assert.deepEqual([j.on, j.next], [false, ""]);
+});
+
+test("the model decides which task runs, and past problems go with it", async () => {
+  const id = (await state()).jobs[0].id;
+  await app.call("job-save", { id, model: "sonnet", context: "Focus on banks." });
+  await app.call("job-run", { id });
+  let r = lastRun();
+  assert.deepEqual([r.key, r.job, r.instructions, r.context, r.known_problems], ["Bearer sk-ant-oat01-sonnet", "Dashboard", "Build it.", "Focus on banks.", []]);
+  await tool("finish_run", { run_id: r.run_id, status: "failed", summary: "No prices" });
+  const s = await state();
+  assert.deepEqual([s.jobRuns[0].status, s.jobRuns[0].watch, s.breaks[0].agent, s.breaks[0].what], ["failed", "https://claude.ai/code/session_1", "Dashboard", "No prices"]);
+  assert.equal((await app.call("notices")).body[0].title, "Dashboard failed");
+  await app.call("fix", { id: s.breaks[0].id, fix: "Use the backup source" });
+  await app.call("job-save", { id, name: "Morning dashboard" });
+  await app.call("job-run", { id });
+  r = lastRun();
+  assert.deepEqual(r.known_problems, [{ what: "No prices", state: "fix holding", fix: "Use the backup source" }]);
+  assert.match(await tool("finish_run", { run_id: "nope", status: "ok", summary: "x" }), /no run nope/);
 });
 
 test("bots report routines, runs and problems", async () => {
@@ -82,8 +107,7 @@ test("a bot can sign in with its own key, and only act as itself", async () => {
   const { key } = (await app.call("key", { id: "muse" })).body;
   const join = async (k: string) => { const c = new Client({ name: "muse", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${k}` } } })); return c; };
   const muse = await join(key);
-  await app.call("send", { bot: "duet", text: "Not for Muse" });
-  assert.deepEqual(JSON.parse(((await muse.callTool({ name: "get_messages", arguments: { bot: "duet" } })).content as any)[0].text), []);
+  assert.ok(!(await muse.listTools()).tools.some((t) => t.name === "save_job"));
   await muse.callTool({ name: "save_routines", arguments: { routines: [{ name: "Weekly review", bot: "claude", enabled: true, schedule: "Sundays 6 PM" }] } });
   const s = (await app.call("state")).body, by = (b: string) => s.routines.filter((r: any) => r.bot === b).map((r: any) => r.name);
   assert.deepEqual([by("muse"), by("duet")], [["Weekly review"], ["Sweep"]]);
@@ -99,18 +123,6 @@ test("each Grok bot reports its own list without erasing the others", async () =
   assert.match(((await save("", "x", "nobody")) as any).content[0].text, /no bot "nobody"/);
   const names = (await app.call("state")).body.routines.filter((r: any) => r.bot === "grok-bot").map((r: any) => `${r.owner}: ${r.name}`);
   assert.deepEqual(names.sort(), ["Events: Luma scan", "LinkedIn: Comments"]);
-});
-
-test("a schedule change waits for the check-in, and a newer one replaces it", async () => {
-  await bot.callTool({ name: "save_routines", arguments: { routines: [{ id: "trig_9", name: "Drafts", bot: "duet", enabled: true }] } });
-  assert.equal((await app.call("schedule", { id: "nope", action: "pause" })).status, 400);
-  await app.call("schedule", { id: "trig_9", action: "pause" });
-  await app.call("schedule", { id: "trig_9", action: "change", detail: "Run at 8 AM" });
-  const got = JSON.parse(((await bot.callTool({ name: "get_messages", arguments: { bot: "schedules" } })).content as any)[0].text);
-  assert.deepEqual(got.map((m: any) => m.message), ['Change the scheduled task "Drafts" (trig_9): Run at 8 AM']);
-  await bot.callTool({ name: "reply", arguments: { command_id: got[0].command_id, text: "Now 8 AM." } });
-  assert.deepEqual((await app.call("state")).body.changes.map((c: any) => [c.routine, c.status, c.reply]), [["trig_9", "done", "Now 8 AM."]]);
-  assert.equal((await app.call("notices")).body[0].title, "Schedule updated");
 });
 
 test("saved keys never reach the page, and signing out works", async () => {

@@ -32,7 +32,6 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
 
   if (!post) switch (path) {
     case "state": return json(await c.state());
-    case "messages": return json(await c.messages(url.searchParams.get("bot") ?? ""));
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "push-key": return json({ key: await c.pushKey() });
   }
@@ -40,20 +39,22 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "sign-out": await c.signOut(cookie(request)); return json({ ok: true }, 200, { "Set-Cookie": setCookie("", 0) });
     case "refresh": return out(await c.refresh());
     case "repo": return out(await c.connectRepo(s("repo"), s("token")));
-    case "send": return out(await c.send(s("bot"), s("agent"), s("text")));
-    case "schedule": return out(await c.changeSchedule(s("id"), s("action"), s("detail")));
-    case "new-chat": await c.newChat(s("bot")); return json({ ok: true });
+    case "job-save": return out(await c.saveJob(d));
+    case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
+    case "job-run": return out(await c.runJob(s("id")));
+    case "job-remove": await c.removeJob(s("id")); return json({ ok: true });
+    case "runner": return out(await c.connectRunner(s("model"), s("url"), s("key")));
+    case "runner-test": return out(await c.testRunner(s("model")));
+    case "runner-drop": return out(await c.dropRunner(s("model")));
     case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
-    case "bot-connect": return out(await c.connectBot(s("id"), s("url"), s("key")));
-    case "bot-disconnect": await c.disconnectBot(s("id")); return json({ ok: true });
     case "key": return out(await c.makeKey(s("id")));
     case "key-drop": await c.dropKey(s("id")); return json({ ok: true });
-    case "bot-add": return out(await c.addBot(s("name"), s("kind"), s("home")));
+    case "bot-add": return out(await c.addBot(s("name"), s("home")));
     case "bot-remove": await c.removeBot(s("id")); return json({ ok: true });
     case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
     case "phone-remove": await c.removePhone(s("endpoint")); return json({ ok: true });
     case "alert": await c.setAlert(s("kind"), d.on === true); return json({ ok: true });
-    case "break": return out(await c.addBreak(s("what")));
+    case "break": return out(await c.addBreak(s("what"), s("agent")));
     case "fix": return out(await c.fixBreak(Number(d.id), s("fix")));
     case "reopen": await c.reopenBreak(Number(d.id)); return json({ ok: true });
   }
@@ -69,7 +70,7 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
   };
   const show = async (req: Awaited<ReturnType<OAuthHelpers["parseAuthRequest"]>>, error = "") => {
     const d = await oauth.describeConsent(req), c = await oauth.beginConsent(req);
-    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, pick up your messages and reply to you. It could not send messages to your other bots.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
+    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, report its runs and schedules, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><label>Control Center password<input type="password" name="password" autocomplete="current-password" autofocus></label>${error && `<p class="e" role="alert">${esc(error)}</p>`}<button name="go" value="yes">Allow</button><button name="go" value="no">Cancel</button></form>`, c.headers, error ? 400 : 200);
   };
   try {

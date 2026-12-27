@@ -1,25 +1,29 @@
-/** The connector: how bots pick up messages from the app and report back to it. */
+/** The connector: how bots report to the app, and how Claude can suggest a job. */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import type { Center } from "./center.ts";
 
 export async function mcp(request: Request, center: DurableObjectStub<Center>, only = ""): Promise<Response> {
-  const server = new McpServer({ name: "control-center", version: "0.3.0" });
+  const server = new McpServer({ name: "control-center", version: "0.4.0" });
   const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
   const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-  server.registerTool("reply", {
-    title: "Reply to the owner", annotations: write,
-    description: "Answer a message the owner sent from Control Center. It appears in the app and notifies their phone. Use needs_you when you need approval before doing something, and say exactly what you would do.",
-    inputSchema: { command_id: z.string(), text: z.string().min(1), status: z.enum(["done", "needs_you", "failed"]).default("done") },
-  }, async (a) => text(await center.reply(a.command_id, a.text, a.status)));
+  server.registerTool("finish_run", {
+    title: "Finish a job run", annotations: write,
+    description: "The last step of every job Control Center starts. Reports the result to the owner's phone. Use ok when the work is done, failed when it isn't, and waiting when you need the owner's approval, saying exactly what for.",
+    inputSchema: { run_id: z.string(), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().min(1).describe("Short and plain, with no secrets") },
+  }, async (a) => text(await center.finishRun(a.run_id, a.status, a.summary)));
 
-  server.registerTool("get_messages", {
-    title: "Pick up waiting messages", annotations: write,
-    description: "Get messages the owner left for a bot: duet, grok-bot, muse or another bot in the app, or schedules for changes to scheduled tasks. Each one is handed over once. Answer each with reply.",
-    inputSchema: { bot: z.string() },
-  }, async (a) => text(await center.takeCommands(only || a.bot)));
+  // A bot that signed in with its own key only reports. It can't suggest work for Claude.
+  if (!only) server.registerTool("save_job", {
+    title: "Suggest a job", annotations: write,
+    description: "Add a scheduled Claude job to Control Center, for example to move a scheduled task there. It is saved switched off; only the owner can turn it on. Existing jobs can't be changed this way.",
+    inputSchema: {
+      name: z.string(), model: z.enum(["opus", "sonnet", "haiku"]), instructions: z.string().describe("Everything the run needs to know. Each run starts fresh."), context: z.string().default(""),
+      cron_expression: z.string().optional().describe("Daily, weekly or monthly, for example CRON_TZ=America/Toronto 47 6 * * 2-6"), origin: z.string().optional().describe("Id of the scheduled task it replaces"),
+    },
+  }, async (a) => text(await center.proposeJob(a)));
 
   server.registerTool("log_run", {
     title: "Log a run", annotations: write,

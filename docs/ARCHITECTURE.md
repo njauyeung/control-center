@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-phone or browser ──> worker.ts ──> center.ts ──> bots.ts ──> Claude, Grok Bot, other bots
+phone or browser ──> worker.ts ──> center.ts ──> jobs.ts ──> Claude
                         ^              │  ├────> push.ts ──> phone notification
 bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents repo on GitHub
                                     SQLite
@@ -9,23 +9,26 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 
 - `worker.ts` is the only way in: sign-in, page, API and connector sign-in.
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
+- `jobs.ts` works out when jobs are due and starts them.
 - `scan.ts` is pure: files in, agents and findings out.
 - `public/` is the page. It has no framework and no build step.
 
 ## Rules that keep it cheap to maintain
 
-1. **Vendor details stay in `bots.ts`.** When a vendor changes something, that one file changes.
+1. **Vendor details stay in `jobs.ts` and `bots.ts`.** When a vendor changes something, nothing else has to.
 2. **Use official routes only.** No copied cookies or private web addresses. Those break often and can put an account at risk.
 3. **Never call a paid AI API.**
 4. **Files are the source of truth for agents.** The app reads the repo and never writes to it.
-5. **Bots can answer you, not each other.** No connector tool sends a message to another bot.
+5. **Bots report and suggest. Only the owner starts things.** No connector tool can turn a job on or start one.
 6. **Keys go in, never out.** The page only learns whether a bot is connected.
 7. **Private things stay out of this repo**, so it can be shared.
 
-## Why Claude has two tasks
+## Why the app keeps the clock
 
-A Claude task made on the website can be started from outside but can't see your schedules. One made in a Claude chat can change schedules but can't be started from outside. So messages go to the first, and schedule changes wait in a queue that the second collects.
+Claude lets another app start a saved task. It has no way to pause one, edit it or pick its model from outside. So the app holds all of that itself, and Claude only gets a start signal with the instructions inside. The model belongs to the saved task, which is why there is one runner per model.
+
+One alarm is set for the next job due. Each job's clock moves on before its run starts, so an interruption can skip a run but never start it twice. A run is never retried for the same reason. A job more than three hours late is recorded as missed instead of started.
 
 ## Add a bot
 
-Most need no code: use **Settings, Add another bot** and choose webhook, checks in, or copy and open. Add a new `Kind` in `bots.ts` only when a vendor needs its own headers or message shape.
+Use **Settings, Add another bot**, then have it call `save_routines` through the connector. To let jobs run on another vendor's bot, add its way of starting work next to `fire` in `jobs.ts`.

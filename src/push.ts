@@ -2,7 +2,7 @@
  * Phone notifications. Each one is an empty nudge: the app then fetches the words itself,
  * so what they say never passes through Apple or Google.
  */
-import { UserError } from "./bots.ts";
+import { UserError } from "./jobs.ts";
 
 const HOSTS = /^(fcm\.googleapis\.com|[\w.-]+\.push\.apple\.com|[\w.-]+\.push\.services\.mozilla\.com|[\w.-]+\.notify\.windows\.com)$/;
 const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

@@ -1,12 +1,12 @@
 # Control Center
 
-One private web app for every AI bot you run. Check it from your phone, get a notification when something needs you, and send commands back, on the plans you already pay for.
+One private web app for every AI bot you run. See what they are doing, switch scheduled jobs on and off, and choose which model runs each one, on the plans you already pay for.
 
-- **Overview:** what is broken, every routine and when it last ran
+- **Overview:** what is broken, what is running, and what runs next
+- **Schedules:** pause, run, edit or change the model of a Claude job. Other bots' schedules show here too
 - **Queue:** everything waiting for you, most urgent first
-- **Bots:** message a bot, get its answer, approve or refuse what it wants to do
 - **Agents and memory:** every file, app and repo each agent reads
-- **Health:** what to fix, where tokens are wasted, and whether past fixes held
+- **Health:** what to fix, where tokens are wasted, and past problems, which are sent along with each job's next run
 
 It runs on Cloudflare and fits the free plan for one person.
 
@@ -18,21 +18,17 @@ It runs on Cloudflare and fits the free plan for one person.
 
 Every push to `main` updates the app by itself.
 
-## How messages travel
+## How a job runs
 
-| Bot | You to the bot | The bot to you |
-|---|---|---|
-| Claude | Starts a scheduled task through its API trigger | The connector |
-| Grok Bot, or anything with a webhook | Calls its webhook | The connector |
-| Duet, or anything that checks in | The bot collects messages through the connector | The connector |
-| Muse, or anything that needs a key | The bot collects messages through the connector | The connector |
-| Anything closed | You copy the message and open the app | Not possible |
+1. The app keeps each job's schedule, instructions, extra context and model.
+2. When a job is due, the app starts one saved Claude task, called a runner. There is one runner per model.
+3. The runner does the job, then reports back through the connector. You get a notification.
 
-The connector is a private MCP server at `/mcp`. Each bot signs in to it once, with your password or with a key made for that bot in Settings.
+The connector is a private MCP server at `/mcp`. Claude signs in to it once. Other bots can use it to report their own schedules and runs.
 
 ## No extra spending
 
-The app never calls a paid AI API, and refuses a paid Anthropic key if you paste one. Messages count toward your normal plan limits. If usage credits are on in your Claude account, Claude can bill you after those limits run out, so keep them off.
+The app never calls a paid AI API, and refuses a paid Anthropic key if you paste one. Runs count toward your normal plan limits. If usage credits are on in your Claude account, Claude can bill you after those limits run out, so keep them off.
 
 ## Your agents repo
 
