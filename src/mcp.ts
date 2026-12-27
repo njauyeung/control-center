@@ -17,7 +17,7 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>, o
 
   server.registerTool("get_messages", {
     title: "Pick up waiting messages", annotations: write,
-    description: "Get messages the owner left for a bot: duet, grok-bot, muse or another bot in the app. Each one is handed over once. Answer each with reply.",
+    description: "Get messages the owner left for a bot: duet, grok-bot, muse or another bot in the app, or schedules for changes to scheduled tasks. Each one is handed over once. Answer each with reply.",
     inputSchema: { bot: z.string() },
   }, async (a) => text(await center.takeCommands(only || a.bot)));
 

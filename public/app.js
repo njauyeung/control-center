@@ -45,8 +45,16 @@ const field = (label, props) => el("label", { class: "s" }, label, el("input", p
 
 /** Asks a bot to do something to a routine. Each one is a real run, so it is always confirmed. */
 const ask = (text, note, to = "claude") => act(async () => { if (!confirm(`${note} This uses a little of your ${name(to)} plan.`)) return; await api("send", { bot: to, text }); bot = to; go("bots"); });
-// Claude looks after Duet's schedules as well as its own.
-const keeper = (id) => (id === "duet" ? "claude" : id);
+/** Claude and Duet schedules are changed by a task that checks in, so a change waits for it. */
+const waits = (id) => id === "claude" || id === "duet";
+function changer(r) {
+  const c = S.changes.findLast((x) => x.routine === r.id), what = el("input", { "aria-label": `Change ${r.name}`, placeholder: "Change it, for example: run at 8:00 AM", style: "max-width:360px" });
+  const ask = (action, done) => act(async () => { await api("schedule", { id: r.id, action, detail: what.value }); await load(); }, done);
+  const open = c && ["waiting", "sent"].includes(c.status);
+  return [c && el("p", { class: "s" }, dot(open || c.status !== "done" ? "amber" : "green"), open ? `${c.status === "sent" ? "Being changed now" : "Waiting for the next schedule check"}: ${c.text.replace(/ \(trig_\w+\)/, "")}` : c.reply),
+    el("form", { class: "bar", onsubmit: ask("change", "Request saved") }, what, el("button", { class: "btn" }, "Request")),
+    el("div", { class: "bar" }, el("button", { class: "btn", onclick: ask(r.enabled ? "pause" : "resume", "Request saved") }, r.enabled ? "Pause" : "Resume"), c?.status === "waiting" && el("button", { class: "btn", onclick: ask("cancel", "Request canceled") }, "Cancel request"), link("https://claude.ai/scheduled-task", "Do it now in Claude"))];
+}
 
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -62,16 +70,16 @@ const V = {
     out.push(...fix.map(finding));
     if (rest) out.push(el("button", { class: "btn", style: "margin-top:12px", onclick: () => go("health") }, `See ${rest} more to look at`));
     if (!S.repo) return out;
-    const c = B("claude")?.connected;
     out.push(el("h2", {}, "Routines"));
-    if (!S.routines.length) out.push(el("p", { class: "m", style: "margin-bottom:12px" }, c ? "Not loaded yet." : "They appear here once Claude is connected."));
+    if (!S.routines.length) out.push(el("p", { class: "m", style: "margin-bottom:12px" }, "Not loaded yet. They appear after the first schedule check."));
     for (const r of [...S.routines].sort((a, b) => a.bot.localeCompare(b.bot))) {
-      const to = keeper(r.bot), can = B(to) && ready(B(to)), bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
+      const to = r.bot, can = !waits(to) && B(to) && ready(B(to)), bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
       out.push(el("details", {}, el("summary", {}, el("div", { class: "row r-r" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : "green"), r.name), el("span", { class: "m" }, name(r.bot) + (r.owner ? ` · ${r.owner}` : "")), el("span", {}, r.schedule), el("span", { class: "m s" }, !r.enabled ? "Paused" : r.lastRun ? `Last ran ${when(r.lastRun)}` : "Not run yet"))),
         el("div", { class: "in" }, r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null,
+          waits(to) ? changer(r) : null,
           can ? el("div", { class: "bar" }, el("button", { class: "btn", onclick: ask(`Run the routine "${r.name}" now.`, `Run ${r.name} now?`, to) }, "Run now"), el("button", { class: "btn", onclick: ask(`${r.enabled ? "Pause" : "Resume"} the routine "${r.name}", then refresh my routine list.`, `${r.enabled ? "Pause" : "Resume"} ${r.name}?`, to) }, r.enabled ? "Pause" : "Resume")) : null)));
     }
-    if (c) out.push(el("div", { class: "bar", style: "margin-top:12px" }, el("button", { class: "btn", onclick: ask("Refresh my routine list.", "Refresh the list?") }, S.routines.length ? "Refresh routines" : "Load my routines"), B("grok-bot")?.connected && el("button", { class: "btn", onclick: ask("Refresh my routine list: call save_routines with every routine you have, including paused ones.", "Refresh Grok Bot’s list?", "grok-bot") }, "Refresh Grok Bot"), S.routinesSeen && el("span", { class: "m s" }, `Claude and Duet as of ${when(S.routinesSeen)}`)));
+    if (S.routines.length) out.push(el("div", { class: "bar", style: "margin-top:12px" }, B("grok-bot")?.connected && el("button", { class: "btn", onclick: ask("Refresh my routine list: call save_routines with every routine you have, including paused ones.", "Refresh Grok Bot’s list?", "grok-bot") }, "Refresh Grok Bot"), S.routinesSeen && el("span", { class: "m s" }, `Claude and Duet as of ${when(S.routinesSeen)}`)));
     const listed = new Set(S.routines.map((r) => r.bot)), other = S.agents.filter((a) => !["duet", "claude"].includes(a.bot) && !S.routines.some((r) => r.bot === a.bot && a.runs.includes(r.name)));
     if (other.length) out.push(el("h2", {}, "Scheduled in other apps"), el("p", { class: "m s", style: "margin-bottom:8px" }, listed.has("grok-bot") ? "From your agents’ notes. Grok Bot hasn’t reported these." : "From your agents’ notes. They move up to Routines once Grok Bot reports its list."), ...other.map((a) => el("div", { class: "row r-r" }, el("h3", {}, a.name), el("span", { class: "m" }, name(a.bot)), el("span", {}, a.runs || "Not stated"))));
     if (S.runs.length) out.push(el("h2", {}, "Latest runs"), ...S.runs.slice(0, 8).map((r) => el("div", { class: "row r-r" }, el("h3", {}, dot({ ok: "green", failed: "red", waiting: "amber" }[r.status]), r.agent), el("span", { class: "m" }, r.status), el("span", {}, r.summary), el("span", { class: "m s" }, when(r.at)))));
@@ -162,7 +170,7 @@ const V = {
     const talk = (b) => ["You can send it messages", b.seen ? `Working. It last checked in ${when(b.seen)}.` : "Not yet. It hasn’t checked in."];
     const guide = {
       duet: (b) => [el("p", {}, "Duet uses the connector you added to Claude, so there is no link or key."),
-        ways(["You can see, run and pause its schedules", !has("duet") ? "They load with Claude’s." : b_claude() ? "Ready, through Claude." : "You can see them. Finish Claude above to run or pause them."], has("duet") && b_claude(), talk(b), b.seen),
+        ways(["You can see and change its schedules", has("duet") ? "Working. They’re on Overview. Changes happen at the next schedule check." : "They load at the first schedule check."], has("duet"), talk(b), b.seen),
         el("ol", { class: "steps" }, step("To message Duet from here, send it this once.", T.duet.listen, link(b.home, "Open Duet")))],
       muse: (b) => [el("p", {}, "Muse signs in with a key and checks for messages every few hours."),
         ways(["You can see its schedules", has("muse") ? "Working. They’re on Overview." : "Not yet. Muse reports them at its first check-in."], has("muse"), talk(b), b.seen),
@@ -173,14 +181,14 @@ const V = {
       claude: () => [
         ways(S.bridged ? ["Claude can report to you", "Working. This is the connector you already added."] : ["Claude can report to you", "Not yet. Add the connector above first."], S.bridged,
           b_claude() ? ["You can send things to Claude", "Working."] : ["You can send things to Claude", "Not yet. The connector only lets Claude call this app. To start Claude from here, this app needs a private link to one scheduled task."], b_claude()),
-        el("p", {}, "You set this up once. It lets you message Claude, and run or pause your Claude and Duet schedules."),
+        el("p", {}, "You set this up once. It lets you message Claude and get answers back here."),
         el("ol", { class: "steps" },
           el("li", {}, "Copy the instructions, then open Claude’s scheduled tasks.", el("div", { class: "bar", style: "margin:8px 0" }, copy(S.inboxPrompt, "Copy instructions"), link("https://claude.ai/code/routines", "Open scheduled tasks"))),
           el("li", {}, "Choose New task. If it asks, pick Cloud or Set up manually."),
           el("li", {}, "Name it Control Center inbox and paste the instructions as the prompt."),
           el("li", {}, "Under Trigger, choose API. Don’t add a schedule: it should only run when you send something."),
           el("li", {}, `Under Repository, pick ${S.repo || "your agents repo"}.`),
-          el("li", {}, "Under Advanced settings, open Connectors. Keep your Control Center connector and, if it’s listed, Claude Code Remote. Remove any app you don’t want it to use."),
+          el("li", {}, "Under Advanced settings, open Connectors. Keep your Control Center connector. Remove any app you don’t want it to use."),
           el("li", {}, "Choose Create. Copy the token right away, because it is shown only once, and paste it below."),
           el("li", {}, "Open the task’s menu, choose Edit, and copy the Fire URL from the API trigger. Paste it below and choose Connect.")),
         el("p", { class: "m s" }, "Each message is one Claude run on your plan. To be sure you never pay extra, keep usage credits off in Claude’s usage settings.")],

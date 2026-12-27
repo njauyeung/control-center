@@ -1,6 +1,6 @@
 /** Everything the app remembers and does. One instance, one owner, one small database. */
 import { DurableObject } from "cloudflare:workers";
-import { type Bot, checkLink, DEFAULT_BOTS, deliver, FALLBACK_BOT, INBOX_PROMPT, KEY_PREFIX, type Kind, type Link, SETUP, UserError } from "./bots.ts";
+import { type Bot, checkLink, DEFAULT_BOTS, deliver, FALLBACK_BOT, INBOX_PROMPT, KEY_PREFIX, SCHEDULE_QUEUE, type Kind, type Link, SETUP, UserError } from "./bots.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
 import { untar } from "./tar.ts";
@@ -158,6 +158,7 @@ export class Center extends DurableObject<Env> {
     return {
       agents: s.agents, queue: s.queue.map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), findings: this.findings(s),
       routines: this.routines().map(({ prompt, ...r }) => r), routinesSeen: this.get<string>("routines-seen"),
+      changes: this.sql("select agent routine, at, text, status, reply, replied from commands where bot = ? and (status in ('waiting', 'sent') or replied > ?) order by at", SCHEDULE_QUEUE, new Date(Date.now() - 2 * 864e5).toISOString()),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       waiting: this.sql("select bot, count(*) c from commands where status = 'needs_you' and id in (select id from commands c2 where c2.bot = commands.bot order by at desc limit 1) group by bot").map((r) => r.bot),
       repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
@@ -193,6 +194,22 @@ export class Center extends DurableObject<Env> {
         this.sql("update commands set status = 'failed', reply = ? where id = ? and status = 'sent'", e instanceof UserError ? e.message : "It didn't go through.", id);
         if (!(e instanceof UserError)) throw e;
       }
+      return null;
+    });
+  }
+
+  /** Asks for a change to one Claude or Duet schedule. A newer request replaces one that hasn't been picked up. */
+  async changeSchedule(id: string, action: string, detail: string): Promise<Result<null>> {
+    return this.wrap(() => {
+      const r = this.routines().find((x) => x.id === id && ["claude", "duet"].includes(x.bot));
+      if (!r) throw new UserError("That schedule isn't in the list any more. Refresh and try again.");
+      detail = detail.trim();
+      this.sql("delete from commands where bot = ? and agent = ? and status = 'waiting'", SCHEDULE_QUEUE, id);
+      if (action === "cancel") return null;
+      if (!["pause", "resume", "change"].includes(action)) throw new UserError("Unknown change.");
+      if (action === "change" && !detail) throw new UserError("Say what should change first.");
+      const text = action === "change" ? `Change the scheduled task "${r.name}" (${id}): ${short(detail, 1000)}` : `${action === "pause" ? "Pause" : "Resume"} the scheduled task "${r.name}" (${id}).`;
+      this.sql("insert into commands(id, at, bot, agent, text, status) values(?,?,?,?,?,'waiting')", crypto.randomUUID().slice(0, 8), now(), SCHEDULE_QUEUE, id, text);
       return null;
     });
   }
@@ -295,8 +312,9 @@ export class Center extends DurableObject<Env> {
   async reply(id: string, text: string, status: string): Promise<string> {
     const c = this.one("select bot, (select name from bots where id = commands.bot) name from commands where id = ?", id);
     if (!c) return `There is no command ${id}. Check the command_id you were given.`;
+    const mine = c.bot === SCHEDULE_QUEUE;
     this.sql("update commands set reply = ?, status = ?, replied = ? where id = ?", text.slice(0, 20_000), status, now(), id);
-    await this.notify("replies", status === "needs_you" ? `${c.name} needs your OK` : status === "failed" ? `${c.name} couldn't do it` : `${c.name} replied`, text, `bots/${c.bot}`);
+    await this.notify("replies", mine ? (status === "done" ? "Schedule updated" : "A schedule wasn't changed") : status === "needs_you" ? `${c.name} needs your OK` : status === "failed" ? `${c.name} couldn't do it` : `${c.name} replied`, text, mine ? "overview" : `bots/${c.bot}`);
     return "Delivered.";
   }
   async logRun(agent: string, status: string, summary: string) {

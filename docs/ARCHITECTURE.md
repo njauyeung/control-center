@@ -22,6 +22,10 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 6. **Keys go in, never out.** The page only learns whether a bot is connected.
 7. **Private things stay out of this repo**, so it can be shared.
 
+## Why Claude has two tasks
+
+A Claude task made on the website can be started from outside but can't see your schedules. One made in a Claude chat can change schedules but can't be started from outside. So messages go to the first, and schedule changes wait in a queue that the second collects.
+
 ## Add a bot
 
 Most need no code: use **Settings, Add another bot** and choose webhook, checks in, or copy and open. Add a new `Kind` in `bots.ts` only when a vendor needs its own headers or message shape.

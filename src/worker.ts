@@ -41,6 +41,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "refresh": return out(await c.refresh());
     case "repo": return out(await c.connectRepo(s("repo"), s("token")));
     case "send": return out(await c.send(s("bot"), s("agent"), s("text")));
+    case "schedule": return out(await c.changeSchedule(s("id"), s("action"), s("detail")));
     case "new-chat": await c.newChat(s("bot")); return json({ ok: true });
     case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
     case "bot-connect": return out(await c.connectBot(s("id"), s("url"), s("key")));

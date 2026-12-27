@@ -101,6 +101,18 @@ test("each Grok bot reports its own list without erasing the others", async () =
   assert.deepEqual(names.sort(), ["Events: Luma scan", "LinkedIn: Comments"]);
 });
 
+test("a schedule change waits for the check-in, and a newer one replaces it", async () => {
+  await bot.callTool({ name: "save_routines", arguments: { routines: [{ id: "trig_9", name: "Drafts", bot: "duet", enabled: true }] } });
+  assert.equal((await app.call("schedule", { id: "nope", action: "pause" })).status, 400);
+  await app.call("schedule", { id: "trig_9", action: "pause" });
+  await app.call("schedule", { id: "trig_9", action: "change", detail: "Run at 8 AM" });
+  const got = JSON.parse(((await bot.callTool({ name: "get_messages", arguments: { bot: "schedules" } })).content as any)[0].text);
+  assert.deepEqual(got.map((m: any) => m.message), ['Change the scheduled task "Drafts" (trig_9): Run at 8 AM']);
+  await bot.callTool({ name: "reply", arguments: { command_id: got[0].command_id, text: "Now 8 AM." } });
+  assert.deepEqual((await app.call("state")).body.changes.map((c: any) => [c.routine, c.status, c.reply]), [["trig_9", "done", "Now 8 AM."]]);
+  assert.equal((await app.call("notices")).body[0].title, "Schedule updated");
+});
+
 test("saved keys never reach the page, and signing out works", async () => {
   const text = JSON.stringify((await app.call("state")).body);
   assert.ok(!text.includes("sk-ant") && !text.includes('"good"'));
