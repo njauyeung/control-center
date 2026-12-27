@@ -1,6 +1,7 @@
 /** The front door: sign-in, the page, its API, and the connector bots use. */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { Center, type Env, type Result } from "./center.ts";
+import { KEY_PREFIX } from "./bots.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -44,6 +45,8 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
     case "bot-connect": return out(await c.connectBot(s("id"), s("url"), s("key")));
     case "bot-disconnect": await c.disconnectBot(s("id")); return json({ ok: true });
+    case "key": return out(await c.makeKey(s("id")));
+    case "key-drop": await c.dropKey(s("id")); return json({ ok: true });
     case "bot-add": return out(await c.addBot(s("name"), s("kind"), s("home")));
     case "bot-remove": await c.removeBot(s("id")); return json({ ok: true });
     case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
@@ -114,6 +117,13 @@ function provider(origin: string) {
 }
 
 export default {
-  fetch: (request: Request, env: AppEnv, ctx: ExecutionContext) => provider(new URL(request.url).origin).fetch(request, env, ctx),
+  async fetch(request: Request, env: AppEnv, ctx: ExecutionContext) {
+    const url = new URL(request.url), key = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+    if (url.pathname === "/mcp" && key.startsWith(KEY_PREFIX)) {
+      const bot = await center(env).keyOwner(key);
+      return bot ? mcp(request, center(env), bot) : json({ error: "That key was replaced or removed. Make a new one in Control Center." }, 401);
+    }
+    return provider(url.origin).fetch(request, env, ctx);
+  },
   async scheduled(_: ScheduledController, env: AppEnv) { await center(env).refresh(); },
 } satisfies ExportedHandler<AppEnv>;

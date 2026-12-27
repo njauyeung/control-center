@@ -1,6 +1,6 @@
 /** Everything the app remembers and does. One instance, one owner, one small database. */
 import { DurableObject } from "cloudflare:workers";
-import { type Bot, checkLink, DEFAULT_BOTS, deliver, FALLBACK_BOT, INBOX_PROMPT, type Kind, type Link, UserError } from "./bots.ts";
+import { type Bot, checkLink, DEFAULT_BOTS, deliver, FALLBACK_BOT, INBOX_PROMPT, KEY_PREFIX, type Kind, type Link, SETUP, UserError } from "./bots.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
 import { untar } from "./tar.ts";
@@ -36,9 +36,13 @@ export class Center extends DurableObject<Env> {
       create table if not exists notices(id integer primary key, at text not null, title text not null, body text not null, view text not null);
       create table if not exists phones(endpoint text primary key, at text not null);
       create table if not exists sessions(id text primary key, until integer not null);
+      create table if not exists keys(bot text primary key, hash text not null, made text not null);
+      create table if not exists seen(bot text primary key, at text not null);
       create table if not exists tries(who text not null, at integer not null);
     `);
     if (!this.one("select 1 from bots")) DEFAULT_BOTS.forEach((b, i) => this.sql("insert into bots(id, name, kind, home, pos) values(?,?,?,?,?)", b.id, b.name, b.kind, b.home, i));
+    // Muse could only be opened by hand in the first version.
+    this.sql("update bots set kind = 'pickup' where id = 'muse' and kind = 'open'");
   }
 
   private sql(q: string, ...a: unknown[]): Row[] { return this.ctx.storage.sql.exec(q, ...(a as SqlStorageValue[])).toArray(); }
@@ -83,8 +87,9 @@ export class Center extends DurableObject<Env> {
   // Reading the agents repo ----------------------------------------------------
 
   private snapshot(): Scan { return this.get<Scan>("scan") ?? { agents: [], queue: [] }; }
-  private bots(): (Bot & { connected: boolean })[] {
-    return this.sql("select * from bots order by pos").map((b) => ({ id: b.id, name: b.name, kind: b.kind, home: b.home, connected: !!b.url }));
+  private bots(): (Bot & { connected: boolean; seen: string; hasKey: boolean })[] {
+    return this.sql("select b.*, s.at seen, k.bot has_key from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id order by pos")
+      .map((b) => ({ id: b.id, name: b.name, kind: b.kind, home: b.home, connected: !!b.url, seen: b.seen ?? "", hasKey: !!b.has_key }));
   }
 
   async connectRepo(repo: string, token: string): Promise<Result<null>> {
@@ -156,7 +161,7 @@ export class Center extends DurableObject<Env> {
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       waiting: this.sql("select bot, count(*) c from commands where status = 'needs_you' and id in (select id from commands c2 where c2.bot = commands.bot order by at desc limit 1) group by bot").map((r) => r.bot),
       repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
-      phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), inboxPrompt: INBOX_PROMPT,
+      phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), inboxPrompt: INBOX_PROMPT, setup: SETUP,
     };
   }
 
@@ -220,7 +225,24 @@ export class Center extends DurableObject<Env> {
       return null;
     });
   }
-  removeBot(id: string) { if (!DEFAULT_BOTS.some((b) => b.id === id)) this.sql("delete from bots where id = ?", id); }
+  removeBot(id: string) {
+    if (DEFAULT_BOTS.some((b) => b.id === id)) return;
+    for (const t of ["keys", "seen", "routines"]) this.sql(`delete from ${t} where bot = ?`, id);
+    this.sql("delete from bots where id = ?", id);
+  }
+
+  /** Makes the key a bot signs in with when it can't use the sign-in page. Only its hash is kept. */
+  async makeKey(bot: string): Promise<Result<{ key: string }>> {
+    return this.wrap(async () => {
+      if (!this.one("select 1 from bots where id = ?", bot)) throw new UserError("That bot isn't set up.");
+      const key = KEY_PREFIX + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      this.sql("insert or replace into keys values(?,?,?)", bot, await hex(key), now());
+      return { key };
+    });
+  }
+  dropKey(bot: string) { this.sql("delete from keys where bot = ?", bot); }
+  /** Which bot a key belongs to, or "" when it isn't valid. */
+  async keyOwner(key: string): Promise<string> { return this.one("select bot from keys where hash = ?", await hex(key))?.bot ?? ""; }
 
   // Notifications ----------------------------------------------------------------
 
@@ -262,8 +284,10 @@ export class Center extends DurableObject<Env> {
 
   /** Remembers that a bot has reached us, so setup can tick itself off. */
   bridged() { this.set("bridged", now()); }
+  private saw(bot: string) { if (this.one("select 1 from bots where id = ?", bot)) this.sql("insert or replace into seen values(?,?)", bot, now()); }
 
   takeCommands(bot: string) {
+    this.saw(bot);
     const rows = this.sql("select id, at, agent, text from commands where bot = ? and status = 'waiting' order by at", bot);
     this.sql("update commands set status = 'sent' where bot = ? and status = 'waiting'", bot);
     return rows.map((r) => ({ command_id: r.id, sent_at: r.at, agent: r.agent, message: r.text }));
@@ -297,9 +321,12 @@ export class Center extends DurableObject<Env> {
   }
   reopenBreak(id: number) { this.sql("update breaks set came_back = ? where id = ? and fixed is not null", now(), id); }
 
-  async saveRoutines(list: Row[]): Promise<number> {
+  async saveRoutines(list: Row[], owner = ""): Promise<string> {
+    const known = new Set(this.bots().map((b) => b.id)), odd = list.find((r) => !known.has(r.bot));
+    if (odd) return `There is no bot "${odd.bot}". Use one of: ${[...known].join(", ")}.`;
     const rows: Routine[] = list.map((r) => ({
-      id: r.id || `${r.bot}:${r.name}`, bot: r.bot, name: r.name, schedule: schedule(r.cron_expression ?? ""), enabled: r.enabled,
+      id: ["claude", "duet"].includes(r.bot) && r.id ? r.id : [r.bot, owner, r.id || r.name].filter(Boolean).join(":"),
+      bot: r.bot, ...(owner && { owner }), name: r.name, schedule: r.schedule || schedule(r.cron_expression ?? ""), enabled: r.enabled,
       nextRun: r.next_run_at ?? "", lastRun: r.last_run_at ?? "", lastStatus: (r.last_status ?? "").replace("ROUTINE_RUN_STATUS_", "").toLowerCase(),
       apps: (r.apps ?? []).map((a: string) => a.replaceAll("_", " ")).sort(), prompt: (r.prompt ?? "").slice(0, 2000),
     }));
@@ -308,13 +335,14 @@ export class Center extends DurableObject<Env> {
       // Claude lists Duet's routines with its own, so a new list from either replaces both.
       const from = new Set(rows.map((r) => r.bot));
       if (from.has("claude") || from.has("duet")) from.add("claude").add("duet");
-      for (const b of from) this.sql("delete from routines where bot = ?", b);
+      for (const b of from) this.sql("delete from routines where bot = ? and coalesce(json_extract(data, '$.owner'), '') = ?", b, owner);
       for (const r of rows) this.sql("insert or replace into routines values(?,?,?)", r.id, r.bot, JSON.stringify(r));
     });
-    this.set("routines-seen", now());
+    for (const b of new Set(rows.map((r) => r.bot))) if (!["claude", "duet"].includes(b)) this.saw(b);
+    if (rows.some((r) => ["claude", "duet"].includes(r.bot))) this.set("routines-seen", now());
     const bad = rows.filter((r) => r.lastStatus.includes("fail") && before.get(r.id) !== r.lastStatus);
     if (bad.length) await this.notify("problems", `${bad[0].name} failed`, bad.length > 1 ? `And ${bad.length - 1} more.` : "Its last run did not finish.", "health");
-    return rows.length;
+    return `Saved ${rows.length} routines.`;
   }
 
   listAgents() { return this.snapshot().agents.map(({ name, bot, description, runs, queue }) => ({ name, bot, description, runs, queue })); }

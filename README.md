@@ -25,9 +25,10 @@ Every push to `main` updates the app by itself.
 | Claude | Starts a scheduled task through its API trigger | The connector |
 | Grok Bot, or anything with a webhook | Calls its webhook | The connector |
 | Duet, or anything that checks in | The bot collects messages through the connector | The connector |
-| Muse, or anything closed | You copy the message and open the app | Not possible |
+| Muse, or anything that needs a key | The bot collects messages through the connector | The connector |
+| Anything closed | You copy the message and open the app | Not possible |
 
-The connector is a private MCP server at `/mcp`. Each bot signs in to it once with your password.
+The connector is a private MCP server at `/mcp`. Each bot signs in to it once, with your password or with a key made for that bot in Settings.
 
 ## No extra spending
 

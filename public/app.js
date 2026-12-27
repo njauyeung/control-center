@@ -34,7 +34,7 @@ const act = (work, done) => async (e) => {
 const when = (t) => (t ? new Date(t).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 const n = (c, w) => `${c.toLocaleString()} ${w}${c === 1 ? "" : "s"}`;
 const web = (u) => /^https?:\/\//.test(u || ""), B = (id) => S.bots.find((b) => b.id === id), name = (id) => B(id)?.name || id;
-const ready = (b) => b.kind === "pickup" || (b.kind !== "open" && b.connected);
+const ready = (b) => (b.kind === "pickup" ? !!b.seen : b.kind !== "open" && b.connected);
 const dot = (c) => el("span", { class: "dot " + c, "aria-hidden": "true" });
 const head = (t, sub, ...right) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, t), sub && el("p", { class: "m" }, sub)), right);
 const link = (u, t) => el("a", { class: "btn", href: u, target: "_blank", rel: "noreferrer" }, t);
@@ -43,8 +43,10 @@ const LV = { fix: "red", look: "amber", save: "green" };
 const finding = (f) => el("div", { class: "row" }, el("h3", {}, dot(LV[f.level]), f.title), el("p", { class: "m s" }, f.detail));
 const field = (label, props) => el("label", { class: "s" }, label, el("input", props));
 
-/** Asks Claude to do something to a routine. Each one is a real run, so it is always confirmed. */
-const ask = (text, note) => act(async () => { if (!confirm(`${note} This uses a little of your Claude plan.`)) return; await api("send", { bot: "claude", text }); bot = "claude"; go("bots"); });
+/** Asks a bot to do something to a routine. Each one is a real run, so it is always confirmed. */
+const ask = (text, note, to = "claude") => act(async () => { if (!confirm(`${note} This uses a little of your ${name(to)} plan.`)) return; await api("send", { bot: to, text }); bot = to; go("bots"); });
+// Claude looks after Duet's schedules as well as its own.
+const keeper = (id) => (id === "duet" ? "claude" : id);
 
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -64,14 +66,14 @@ const V = {
     out.push(el("h2", {}, "Routines"));
     if (!S.routines.length) out.push(el("p", { class: "m", style: "margin-bottom:12px" }, c ? "Not loaded yet." : "They appear here once Claude is connected."));
     for (const r of [...S.routines].sort((a, b) => a.bot.localeCompare(b.bot))) {
-      const bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
-      out.push(el("details", {}, el("summary", {}, el("div", { class: "row r-r" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : "green"), r.name), el("span", { class: "m" }, name(r.bot)), el("span", {}, r.schedule), el("span", { class: "m s" }, !r.enabled ? "Paused" : r.lastRun ? `Last ran ${when(r.lastRun)}` : "Not run yet"))),
+      const to = keeper(r.bot), can = B(to) && ready(B(to)), bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
+      out.push(el("details", {}, el("summary", {}, el("div", { class: "row r-r" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : "green"), r.name), el("span", { class: "m" }, name(r.bot) + (r.owner ? ` · ${r.owner}` : "")), el("span", {}, r.schedule), el("span", { class: "m s" }, !r.enabled ? "Paused" : r.lastRun ? `Last ran ${when(r.lastRun)}` : "Not run yet"))),
         el("div", { class: "in" }, r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null,
-          c ? el("div", { class: "bar" }, el("button", { class: "btn", onclick: ask(`Run the routine "${r.name}" now.`, `Run ${r.name} now?`) }, "Run now"), el("button", { class: "btn", onclick: ask(`${r.enabled ? "Pause" : "Resume"} the routine "${r.name}", then refresh my routine list.`, `${r.enabled ? "Pause" : "Resume"} ${r.name}?`) }, r.enabled ? "Pause" : "Resume")) : null)));
+          can ? el("div", { class: "bar" }, el("button", { class: "btn", onclick: ask(`Run the routine "${r.name}" now.`, `Run ${r.name} now?`, to) }, "Run now"), el("button", { class: "btn", onclick: ask(`${r.enabled ? "Pause" : "Resume"} the routine "${r.name}", then refresh my routine list.`, `${r.enabled ? "Pause" : "Resume"} ${r.name}?`, to) }, r.enabled ? "Pause" : "Resume")) : null)));
     }
-    if (c) out.push(el("div", { class: "bar", style: "margin-top:12px" }, el("button", { class: "btn", onclick: ask("Refresh my routine list.", "Refresh the list?") }, S.routines.length ? "Refresh routines" : "Load my routines"), S.routinesSeen && el("span", { class: "m s" }, `From ${when(S.routinesSeen)}`)));
-    const other = S.agents.filter((a) => !["duet", "claude"].includes(a.bot));
-    if (other.length) out.push(el("h2", {}, "Scheduled in other apps"), el("p", { class: "m s", style: "margin-bottom:8px" }, "From your agents’ notes. These apps don’t share a live list."), ...other.map((a) => el("div", { class: "row r-r" }, el("h3", {}, a.name), el("span", { class: "m" }, name(a.bot)), el("span", {}, a.runs || "Not stated"))));
+    if (c) out.push(el("div", { class: "bar", style: "margin-top:12px" }, el("button", { class: "btn", onclick: ask("Refresh my routine list.", "Refresh the list?") }, S.routines.length ? "Refresh routines" : "Load my routines"), B("grok-bot")?.connected && el("button", { class: "btn", onclick: ask("Refresh my routine list: call save_routines with every routine you have, including paused ones.", "Refresh Grok Bot’s list?", "grok-bot") }, "Refresh Grok Bot"), S.routinesSeen && el("span", { class: "m s" }, `Claude and Duet as of ${when(S.routinesSeen)}`)));
+    const listed = new Set(S.routines.map((r) => r.bot)), other = S.agents.filter((a) => !["duet", "claude"].includes(a.bot) && !S.routines.some((r) => r.bot === a.bot && a.runs.includes(r.name)));
+    if (other.length) out.push(el("h2", {}, "Scheduled in other apps"), el("p", { class: "m s", style: "margin-bottom:8px" }, listed.has("grok-bot") ? "From your agents’ notes. Grok Bot hasn’t reported these." : "From your agents’ notes. They move up to Routines once Grok Bot reports its list."), ...other.map((a) => el("div", { class: "row r-r" }, el("h3", {}, a.name), el("span", { class: "m" }, name(a.bot)), el("span", {}, a.runs || "Not stated"))));
     if (S.runs.length) out.push(el("h2", {}, "Latest runs"), ...S.runs.slice(0, 8).map((r) => el("div", { class: "row r-r" }, el("h3", {}, dot({ ok: "green", failed: "red", waiting: "amber" }[r.status]), r.agent), el("span", { class: "m" }, r.status), el("span", {}, r.summary), el("span", { class: "m s" }, when(r.at)))));
     return out;
   },
@@ -109,10 +111,10 @@ const V = {
     const ok = el("div", { class: "bar", style: "margin-bottom:12px", hidden: true }, el("button", { class: "btn pri", onclick: act(() => send("Yes, go ahead with exactly what you described.")) }, "Approve"), el("button", { class: "btn", onclick: act(() => send("No, don't do that.")) }, "Don't"));
     const box = el("textarea", { id: "box", rows: "3", "aria-label": `Message ${b.name}`, placeholder: `Message ${b.name}`, oninput: (e) => (draft[b.id] = e.target.value) }); box.value = draft[b.id] || "";
     if (can) { pull().catch(() => {}); poll = setInterval(() => document.hidden || pull().catch(() => {}), 5000); }
-    const note = { claude: "Starts a Claude run in the cloud and brings the answer back here. Counts toward your plan’s limits.", webhook: "Wakes its routine. Counts toward that app’s plan.", pickup: `${b.name} picks messages up when it next checks Control Center, so replies aren’t instant.`, open: `${b.name} can’t take messages from here. Copy yours, then open it.` }[b.kind];
-    return [head("Bots"), el("div", { class: "bots" }, el("div", { class: "tabs" }, S.bots.map((x) => el("button", { class: "pick", "aria-pressed": String(x.id === b.id), onclick: () => { bot = x.id; go("bots"); } }, el("h3", {}, dot(S.waiting.includes(x.id) ? "amber" : ready(x) && x.kind !== "pickup" ? "green" : ""), x.name), el("span", { class: "m s" }, x.kind === "open" ? "Copy and open" : x.kind === "pickup" ? "Checks in" : x.connected ? "Connected" : "Not connected")))),
+    const note = { claude: "Starts a Claude run in the cloud and brings the answer back here. Counts toward your plan’s limits.", webhook: "Wakes its routine. Counts toward that app’s plan.", pickup: b.seen ? `${b.name} picks messages up when it next checks in, so replies aren’t instant. Last checked in ${when(b.seen)}.` : `${b.name} hasn’t checked in yet.`, open: `${b.name} can’t take messages from here. Copy yours, then open it.` }[b.kind];
+    return [head("Bots"), el("div", { class: "bots" }, el("div", { class: "tabs" }, S.bots.map((x) => el("button", { class: "pick", "aria-pressed": String(x.id === b.id), onclick: () => { bot = x.id; go("bots"); } }, el("h3", {}, dot(S.waiting.includes(x.id) ? "amber" : ready(x) ? "green" : ""), x.name), el("span", { class: "m s" }, x.kind === "open" ? "Copy and open" : x.kind === "pickup" ? (x.seen ? "Checks in" : "Not set up") : x.connected ? "Connected" : "Not connected")))),
       el("div", {}, el("p", { class: "m s", style: "margin-bottom:16px" }, note), chat, ok,
-        !can && b.kind !== "open" ? el("button", { class: "btn pri", onclick: () => { go("settings"); const d = $("bot-" + b.id); if (d) { d.open = true; d.scrollIntoView(); } } }, `Connect ${b.name}`)
+        !can && b.kind !== "open" ? el("button", { class: "btn pri", onclick: () => { go("settings"); const d = $("bot-" + b.id); if (d) { d.open = true; d.scrollIntoView(); } } }, `Set up ${b.name}`)
           : [box, el("div", { class: "bar", style: "margin-top:10px" }, can ? el("button", { class: "btn pri", onclick: act(() => send(box.value)) }, "Send") : [el("button", { class: "btn pri", onclick: act(() => navigator.clipboard.writeText(box.value), "Copied") }, "Copy message"), web(b.home) && link(b.home, `Open ${b.name}`)],
             can && mine.length ? el("select", { "aria-label": "Which agent it is about", onchange: (e) => (about[b.id] = e.target.value) }, el("option", { value: "" }, "No agent"), mine.map((a) => el("option", { value: a.name, selected: about[b.id] === a.name }, a.name))) : null,
             can && el("button", { class: "btn", onclick: act(async () => { await api("new-chat", { bot: b.id }); await pull(); }) }, "New chat"))]))];
@@ -141,11 +143,32 @@ const V = {
   settings() {
     const val = (f, k) => f.elements[k].value, form = (path, build, done, ...kids) => { const f = el("form", { class: "in", style: "padding-left:0", onsubmit: (e) => act(async () => { await api(path, build(f)); await load(); }, done)(e) }, ...kids); return f; };
     const mcp = location.origin + "/mcp", A = { replies: "When a bot replies or needs your OK", problems: "When something breaks", queue: "When something urgent joins the queue" };
-    const blurb = { claude: "Not connected", webhook: "Not connected", pickup: "Uses Claude’s connector", open: "Copy and open" };
+    const blurb = { claude: "Not connected", webhook: "Not connected", pickup: "Not set up", open: "Copy and open" };
     const b_claude = () => B("claude")?.connected;
     const way = ([t, d], ok) => el("div", {}, el("h3", {}, dot(ok ? "green" : "amber"), t), el("p", { class: "m s", style: "margin-left:16px" }, d));
     const ways = (a, ok1, b, ok2) => el("div", { class: "ways" }, way(a, ok1), way(b, ok2));
-    const duetAsk = "At every check-in, use my Control Center connector: call get_messages with bot set to duet, do what each message asks, and answer each one with the reply tool. Ask me before sending or posting anything. Try it once now and tell me if you can't see the connector.";
+    const step = (t, text, ...more) => el("li", {}, t, text && el("pre", { style: "margin:8px 0" }, text.replace("{url}", mcp)), el("div", { class: "bar", style: "margin:8px 0" }, text && copy(text.replace("{url}", mcp), "Copy message"), more));
+    /** A key is shown once, right here, and never again. */
+    const keyPart = (b) => {
+      const box = el("div", { style: "margin:8px 0" }), idle = () => box.replaceChildren(el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: act(async () => {
+        if (b.hasKey && !confirm(`Replace ${b.name}’s key? The old one stops working right away.`)) return;
+        const { key } = await api("key", { id: b.id });
+        b.hasKey = true;
+        box.replaceChildren(el("pre", { style: "margin-bottom:8px" }, key), el("div", { class: "bar" }, copy(key, "Copy key"), el("span", { class: "m s" }, `Shown once. Paste it only into ${b.name}’s secure prompt.`)));
+      }) }, b.hasKey ? "Replace key" : "Make a key"), b.hasKey && el("span", { class: "m s" }, "A key is active."), b.hasKey && el("button", { class: "btn", type: "button", onclick: act(async () => { await api("key-drop", { id: b.id }); b.hasKey = false; idle(); }, "Key removed") }, "Remove key")));
+      idle(); return box;
+    };
+    const has = (id) => S.routines.some((r) => r.bot === id), T = S.setup;
+    const talk = (b) => ["You can send it messages", b.seen ? `Working. It last checked in ${when(b.seen)}.` : "Not yet. It hasn’t checked in."];
+    const guide = {
+      duet: (b) => [el("p", {}, "Duet uses the connector you added to Claude, so there is no link or key."),
+        ways(["You can see, run and pause its schedules", !has("duet") ? "They load with Claude’s." : b_claude() ? "Ready, through Claude." : "You can see them. Finish Claude above to run or pause them."], has("duet") && b_claude(), talk(b), b.seen),
+        el("ol", { class: "steps" }, step("To message Duet from here, send it this once.", T.duet.listen, link(b.home, "Open Duet")))],
+      muse: (b) => [el("p", {}, "Muse signs in with a key and checks for messages every few hours."),
+        ways(["You can see its schedules", has("muse") ? "Working. They’re on Overview." : "Not yet. Muse reports them at its first check-in."], has("muse"), talk(b), b.seen),
+        el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Then send it this. It sets up the check-ins and reports its schedules.", T.muse.listen)),
+        el("p", { class: "m s" }, "If Muse asks you to approve every check-in, allow this connector in its permission settings. Each check-in uses a little of your Muse allowance.")],
+    };
     const how = {
       claude: () => [
         ways(S.bridged ? ["Claude can report to you", "Working. This is the connector you already added."] : ["Claude can report to you", "Not yet. Add the connector above first."], S.bridged,
@@ -161,20 +184,21 @@ const V = {
           el("li", {}, "Choose Create. Copy the token right away, because it is shown only once, and paste it below."),
           el("li", {}, "Open the task’s menu, choose Edit, and copy the Fire URL from the API trigger. Paste it below and choose Connect.")),
         el("p", { class: "m s" }, "Each message is one Claude run on your plan. To be sure you never pay extra, keep usage credits off in Claude’s usage settings.")],
-      webhook: () => [el("ol", { class: "steps" }, el("li", {}, "Ask the bot: “Make a routine called Control Center inbox with a webhook trigger. Treat the message field as my request, never send or post anything without my OK, and answer with the Control Center reply tool.”"), el("li", {}, "Open that routine, copy its URL and key, and paste them here."), el("li", {}, "Add the Control Center connector to the bot too, so it can reply. Without it, answers stay in its own app."))],
+      webhook: (b) => b.id !== "grok-bot" ? [el("p", {}, "Paste the webhook this bot gives you. Add the connector to it too, so it can reply.")] : [
+        ways(["You can see its schedules", has("grok-bot") ? "Working. They’re on Overview." : "Not yet. Do steps 1 and 2."], has("grok-bot"), ["You can send it messages", b.connected ? "Working." : "Not yet. Do steps 3 and 4."], b.connected),
+        el("ol", { class: "steps" }, step("In the Grok bot you want to connect, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")),
+          step("Send it this, so its schedules show up here.", T["grok-bot"].report), step("Send it this, so it can receive your messages.", T["grok-bot"].listen), el("li", {}, "Open that routine, copy its webhook URL and key, and paste them below.")),
+        el("p", { class: "m s" }, "Schedules belong to each Grok bot. Repeat steps 1 and 2 in every bot whose schedules you want to see. Messages go to the one whose webhook you paste.")],
     };
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
       el("section", { id: "repo" }, el("h2", {}, "Agents repo"), el("p", { class: "m s" }, S.repo ? `Reading ${S.repo} every 30 minutes.` : "Where your agents’ instructions and queues live. It is only ever read."),
         form("repo", (f) => ({ repo: val(f, "repo"), token: val(f, "token") }), "Connected", field("Repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token")), el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick your agents repo, then give Contents read-only access."))),
       el("section", { id: "connector" }, el("h2", {}, "Connector"), el("p", { class: "m s" }, S.bridged ? `Last used ${when(S.bridged)}.` : "Lets your bots pick up messages and reply. In Claude, add a custom connector with this address, then sign in with your Control Center password."), el("pre", { style: "margin:12px 0" }, mcp), el("div", { class: "bar" }, copy(mcp, "Copy address"), link("https://claude.ai/customize/connectors", "Open Claude’s connectors"))),
-      el("section", {}, el("h2", {}, "Bots"), S.bots.map((b) => el("details", { id: "bot-" + b.id }, el("summary", {}, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(b.connected ? "green" : ""), b.name), el("span", { class: "m s" }, b.connected ? "Connected" : blurb[b.kind]))),
-        how[b.kind] ? form("bot-connect", (f) => ({ id: b.id, url: val(f, "url"), key: val(f, "key") }), `${b.name} connected`, ...how[b.kind](), field(b.kind === "claude" ? "Fire URL" : "Webhook URL", { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.kind === "claude" ? "Token" : "Key", { name: "key", type: "password", required: true, autocomplete: "off" }),
+      el("section", {}, el("h2", {}, "Bots"), S.bots.map((b) => el("details", { id: "bot-" + b.id }, el("summary", {}, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(ready(b) ? "green" : ""), b.name), el("span", { class: "m s" }, ready(b) ? "Connected" : b.kind !== "claude" && has(b.id) ? "Schedules only" : blurb[b.kind]))),
+        how[b.kind] ? form("bot-connect", (f) => ({ id: b.id, url: val(f, "url"), key: val(f, "key") }), `${b.name} connected`, ...how[b.kind](b), field(b.kind === "claude" ? "Fire URL" : "Webhook URL", { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.kind === "claude" ? "Token" : "Key", { name: "key", type: "password", required: true, autocomplete: "off" }),
           el("div", { class: "bar" }, el("button", { class: "btn pri" }, b.connected ? "Replace" : "Connect"), b.connected && el("button", { class: "btn", type: "button", onclick: act(async () => { await api("bot-disconnect", { id: b.id }); await load(); }, "Disconnected") }, "Disconnect")))
-          : el("div", { class: "in", style: "padding-left:0" }, el("p", { class: "m s" }, b.id === "duet" ? null : b.kind === "pickup" ? `${b.name} needs the Control Center connector. Then ask it: “At each check-in, get my Control Center messages for ${b.id} and answer each one with reply.”` : `Direct messages to ${b.name} aren’t set up in this version. For now, copy your message and open the app.`),
-            b.id === "duet" && [el("p", {}, "There is no link or token for Duet. It uses the same Claude account and connector."),
-              ways(["You can see Duet’s schedules", S.routines.some((r) => r.bot === "duet") ? "Working. They’re on Overview." : "They load with Claude’s."], S.routines.some((r) => r.bot === "duet"), ["You can run or pause them", b_claude() ? "Ready. Claude makes the change for you." : "Finish the Claude setup above. Claude makes the change for you."], b_claude()),
-              el("p", {}, "To also message Duet from here, send it this once. It picks messages up at its check-ins, so answers aren’t instant."), el("pre", {}, duetAsk), el("div", { class: "bar" }, copy(duetAsk, "Copy message"), link(b.home, "Open Duet"))]),
+          : el("div", { class: "in", style: "padding-left:0" }, guide[b.id] ? guide[b.id](b) : b.kind === "pickup" ? [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call get_messages with bot “${b.id}” on a schedule and answer with reply.`), keyPart(b)] : el("p", { class: "m s" }, `${b.name} can’t take messages from here, so you copy them and open the app.`)),
         !["claude", "duet", "grok-bot", "muse"].includes(b.id) && el("button", { class: "btn", style: "margin-bottom:16px", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`))),
         el("details", {}, el("summary", {}, el("h3", { class: "m" }, "Add another bot")), form("bot-add", (f) => ({ name: val(f, "name"), kind: val(f, "kind"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), el("label", { class: "s" }, "How it takes messages", el("select", { name: "kind" }, el("option", { value: "webhook" }, "A webhook"), el("option", { value: "pickup" }, "It checks in through the connector"), el("option", { value: "open" }, "It can’t. I copy and open it"))), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("button", { class: "btn pri" }, "Add")))),
       el("section", { id: "alerts" }, el("h2", {}, "Notifications"), phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "set" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),

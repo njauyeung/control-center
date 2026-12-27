@@ -115,7 +115,7 @@ export function schedule(cron: string): string {
 }
 
 export type Routine = {
-  id: string; bot: string; name: string; schedule: string; enabled: boolean; nextRun: string; lastRun: string; lastStatus: string; apps: string[]; prompt: string;
+  id: string; bot: string; owner?: string; name: string; schedule: string; enabled: boolean; nextRun: string; lastRun: string; lastStatus: string; apps: string[]; prompt: string;
 };
 export type Finding = { level: "fix" | "look" | "save"; title: string; detail: string };
 const n = (c: number, w: string) => `${c} ${w}${c === 1 ? "" : "s"}`;
@@ -125,6 +125,8 @@ export function findings(s: Scan, routines: Routine[], routinesSeen: string, now
   const out: Finding[] = [], known = new Set(routines.map((r) => r.name.toLowerCase())), synced = new Set(routines.map((r) => r.bot));
   // Duet's routines come back in the same list as Claude's, so either one counts for both.
   if (synced.has("claude") || synced.has("duet")) synced.add("claude").add("duet");
+  // Grok Bot's list arrives one bot at a time, so a missing name there may only mean "not reported yet".
+  for (const r of routines) if (r.owner) synced.delete(r.bot);
   if (routinesSeen && now - Date.parse(routinesSeen) > 3 * 864e5)
     out.push({ level: "look", title: "The routine list is getting old", detail: "Refresh it from Overview so missed runs show up." });
   for (const r of routines) {

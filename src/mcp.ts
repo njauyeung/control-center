@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import type { Center } from "./center.ts";
 
-export async function mcp(request: Request, center: DurableObjectStub<Center>): Promise<Response> {
+export async function mcp(request: Request, center: DurableObjectStub<Center>, only = ""): Promise<Response> {
   const server = new McpServer({ name: "control-center", version: "0.2.0" });
   const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
   const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -17,9 +17,9 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>): 
 
   server.registerTool("get_messages", {
     title: "Pick up waiting messages", annotations: write,
-    description: "Get messages the owner left for a bot, such as duet. Each one is handed over once. Answer each with reply.",
+    description: "Get messages the owner left for a bot: duet, grok-bot, muse or another bot in the app. Each one is handed over once. Answer each with reply.",
     inputSchema: { bot: z.string() },
-  }, async (a) => text(await center.takeCommands(a.bot)));
+  }, async (a) => text(await center.takeCommands(only || a.bot)));
 
   server.registerTool("log_run", {
     title: "Log a run", annotations: write,
@@ -35,16 +35,17 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>): 
 
   server.registerTool("save_routines", {
     title: "Refresh the routine list", annotations: write,
-    description: "Replace the saved list of scheduled routines. First list all scheduled tasks with your own tool, then pass every one here, including paused ones.",
+    description: "Replace the saved list of scheduled routines. First list all your scheduled tasks or routines, then pass every one here, including paused ones.",
     inputSchema: {
+      reporter: z.string().default("").describe("Only for Grok Bot: the name of the bot reporting, so other bots' lists are kept"),
       routines: z.array(z.object({
-        id: z.string().optional(), name: z.string(), bot: z.string().describe('"duet" if it posts in a Duet channel (it has a hearth_channel_id), otherwise "claude"'),
-        cron_expression: z.string().optional(), enabled: z.boolean(), next_run_at: z.string().optional(), last_run_at: z.string().optional(),
+        id: z.string().optional(), name: z.string(), bot: z.string().describe('Who runs it: "grok-bot", "muse", "duet" (a Claude task with a hearth_channel_id) or "claude"'),
+        cron_expression: z.string().optional(), schedule: z.string().optional().describe("In plain words, if there is no cron expression"), enabled: z.boolean(), next_run_at: z.string().optional(), last_run_at: z.string().optional(),
         last_status: z.string().optional(), apps: z.array(z.string()).optional().describe("Names of its connected apps"),
         prompt: z.string().optional().describe("Its first 500 characters"),
       })).min(1),
     },
-  }, async (a) => text(`Saved ${await center.saveRoutines(a.routines)} routines.`));
+  }, async (a) => text(await center.saveRoutines(only ? a.routines.map((r) => ({ ...r, bot: only })) : a.routines, a.reporter.trim())));
 
   server.registerTool("list_agents", { title: "List agents", annotations: read, description: "Every agent, which bot runs it, when, and how many items are waiting." },
     async () => text(await center.listAgents()));

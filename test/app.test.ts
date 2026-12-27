@@ -78,6 +78,29 @@ test("bots report routines, runs and problems", async () => {
   assert.equal((await app.call("state")).body.breaks[0].state, "fix holding");
 });
 
+test("a bot can sign in with its own key, and only act as itself", async () => {
+  const { key } = (await app.call("key", { id: "muse" })).body;
+  const join = async (k: string) => { const c = new Client({ name: "muse", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${k}` } } })); return c; };
+  const muse = await join(key);
+  await app.call("send", { bot: "duet", text: "Not for Muse" });
+  assert.deepEqual(JSON.parse(((await muse.callTool({ name: "get_messages", arguments: { bot: "duet" } })).content as any)[0].text), []);
+  await muse.callTool({ name: "save_routines", arguments: { routines: [{ name: "Weekly review", bot: "claude", enabled: true, schedule: "Sundays 6 PM" }] } });
+  const s = (await app.call("state")).body, by = (b: string) => s.routines.filter((r: any) => r.bot === b).map((r: any) => r.name);
+  assert.deepEqual([by("muse"), by("duet")], [["Weekly review"], ["Sweep"]]);
+  assert.ok(s.bots.find((b: any) => b.id === "muse").seen && !JSON.stringify(s).includes(key));
+  await muse.close();
+  await app.call("key-drop", { id: "muse" });
+  await assert.rejects(join(key));
+});
+
+test("each Grok bot reports its own list without erasing the others", async () => {
+  const save = (reporter: string, name: string, b = "grok-bot") => bot.callTool({ name: "save_routines", arguments: { reporter, routines: [{ name, bot: b, enabled: true }] } });
+  await save("Events", "Luma scan"); await save("LinkedIn", "Old"); await save("LinkedIn", "Comments");
+  assert.match(((await save("", "x", "nobody")) as any).content[0].text, /no bot "nobody"/);
+  const names = (await app.call("state")).body.routines.filter((r: any) => r.bot === "grok-bot").map((r: any) => `${r.owner}: ${r.name}`);
+  assert.deepEqual(names.sort(), ["Events: Luma scan", "LinkedIn: Comments"]);
+});
+
 test("saved keys never reach the page, and signing out works", async () => {
   const text = JSON.stringify((await app.call("state")).body);
   assert.ok(!text.includes("sk-ant") && !text.includes('"good"'));
