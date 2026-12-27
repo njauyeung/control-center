@@ -97,7 +97,7 @@ How to work:
 1. The repositories the job needs are already cloned here. If the instructions say to commit and push to main, do that.
 2. "context" is extra background I want used on this run.
 3. "known_problems" lists what broke in this job before and what fixed it. Avoid repeating them, and use a listed fix if the problem comes back.
-4. Always finish by calling the tool finish_run on my Control Center connector (it is the one that also has save_job and report_problem) with the run_id, a status and a short plain summary I can read on my phone. Use ok when the work is done, failed when it isn't, and waiting when you need my approval. Do this even when something went wrong.
+4. Always finish by calling the tool log_run on my Control Center connector (it is the one that also has report_problem and get_health), with agent set to the run_id, a status and a short plain summary I can read on my phone. Use ok when the work is done, failed when it isn't, and waiting when you need my approval. Do this even when something went wrong. If the instructions ask you to message me at the end, for example with SendUserMessage, put that message in this summary instead.
 
 Limits:
 - Never email or message another person, post on social media, submit a form, buy anything or permanently delete anything unless the instructions say to do exactly that. Otherwise finish with status waiting and say what you would do.

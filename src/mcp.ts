@@ -9,12 +9,6 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>, o
   const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
   const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-  server.registerTool("finish_run", {
-    title: "Finish a job run", annotations: write,
-    description: "The last step of every job Control Center starts. Reports the result to the owner's phone. Use ok when the work is done, failed when it isn't, and waiting when you need the owner's approval, saying exactly what for.",
-    inputSchema: { run_id: z.string(), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().min(1).describe("Short and plain, with no secrets") },
-  }, async (a) => text(await center.finishRun(a.run_id, a.status, a.summary)));
-
   // A bot that signed in with its own key only reports. It can't suggest work for Claude.
   if (!only) server.registerTool("save_job", {
     title: "Suggest a job", annotations: write,
@@ -27,9 +21,9 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>, o
 
   server.registerTool("log_run", {
     title: "Log a run", annotations: write,
-    description: "Record that an agent finished a run. Use waiting when the owner has to approve something. Keep the summary to one line, with no secrets or contact details.",
-    inputSchema: { agent: z.string(), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().default("") },
-  }, async (a) => { await center.logRun(a.agent, a.status, a.summary); return text("Logged."); });
+    description: "Record that a run finished. This is the last step of every job Control Center starts. Use ok when the work is done, failed when it isn't, and waiting when the owner has to approve something. Keep the summary short and plain, with no secrets or contact details.",
+    inputSchema: { agent: z.string().describe("The run_id if Control Center started this run, otherwise the agent's name"), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().default("") },
+  }, async (a) => text(await center.logRun(a.agent, a.status, a.summary)));
 
   server.registerTool("report_problem", {
     title: "Report a problem", annotations: write,
@@ -46,7 +40,7 @@ export async function mcp(request: Request, center: DurableObjectStub<Center>, o
         id: z.string().optional(), name: z.string(), bot: z.string().describe('Who runs it: "grok-bot", "muse", "duet" (a Claude task with a hearth_channel_id) or "claude"'),
         cron_expression: z.string().optional(), schedule: z.string().optional().describe("In plain words, if there is no cron expression"), enabled: z.boolean(), next_run_at: z.string().optional(), last_run_at: z.string().optional(),
         last_status: z.string().optional(), apps: z.array(z.string()).optional().describe("Names of its connected apps"),
-        prompt: z.string().optional().describe("Its first 500 characters"),
+        prompt: z.string().optional().describe("The whole prompt, word for word, so the owner can move the task into the app"), model: z.string().optional(),
       })).min(1),
     },
   }, async (a) => text(await center.saveRoutines(only ? a.routines.map((r) => ({ ...r, bot: only })) : a.routines, a.reporter.trim())));

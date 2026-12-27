@@ -179,7 +179,7 @@ export class Center extends DurableObject<Env> {
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       runners: this.sql("select model, tested from runners").map((r) => ({ model: r.model as string, tested: (r.tested ?? "") as string })),
-      routines: this.outside(jobs).map(({ prompt, ...r }) => r), routinesSeen: this.get<string>("routines-seen"),
+      routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: SETUP,
@@ -263,6 +263,17 @@ export class Center extends DurableObject<Env> {
       return { id: j.id };
     });
   }
+  /** Claude can describe its own tasks but not hand them over, so a copy is made here from the saved prompt. */
+  private movable(r: Routine): boolean {
+    // About 500 characters means an older list that only kept the start.
+    if (r.bot !== "claude" || !r.prompt || Math.abs(r.prompt.length - 500) < 6) return false;
+    try { fromCron(r.cron ?? ""); return true; } catch { return false; }
+  }
+  async moveRoutine(id: string): Promise<Result<{ id: string }>> {
+    const r = this.routines().find((x) => x.id === id);
+    if (!r || !this.movable(r) || this.jobs().some((x) => x.origin === id)) return { ok: false, error: "That task can't be moved. Refresh the page." };
+    return this.saveJob({ name: r.name.replaceAll("_", " "), instructions: r.prompt, model: MODELS.find((m) => r.model?.includes(m)) ?? "sonnet", when: fromCron(r.cron!), origin: id });
+  }
   async turnJob(id: string, on: boolean): Promise<Result<null>> {
     return this.wrap(async () => {
       const j = this.job(id);
@@ -296,7 +307,7 @@ export class Center extends DurableObject<Env> {
     return this.wrap(async () => {
       this.runner(model);
       await this.start({ id: "", name: "Setup test", model: model as Model, on: false, origin: "", context: "", when: checkWhen({}),
-        instructions: "This is a setup test. Change nothing. List the names of the repositories cloned here, then call finish_run with status ok and a summary naming them." }, "you");
+        instructions: "This is a setup test. Change nothing. List the names of the repositories cloned here, then call log_run with agent set to the run_id, status ok and a summary naming them." }, "you");
       return null;
     });
   }
@@ -380,9 +391,8 @@ export class Center extends DurableObject<Env> {
   private saw(bot: string) { if (this.one("select 1 from bots where id = ?", bot)) this.sql("insert or replace into seen values(?,?)", bot, now()); }
 
   /** A runner's last step. A failure is filed as a problem, so the next run is told about it. */
-  async finishRun(id: string, status: string, summary: string): Promise<string> {
-    const r = this.one("select * from job_runs where id = ?", id);
-    if (!r) return `There is no run ${id}. Use the run_id you were given.`;
+  private async finishRun(id: string, status: string, summary: string): Promise<string> {
+    const r = this.one("select * from job_runs where id = ?", id)!;
     this.sql("update job_runs set status = ?, summary = ?, done = ? where id = ?", status, short(summary, 2000), now(), id);
     if (!r.job) {
       if (status === "ok") this.sql("update runners set tested = ? where model = ?", now(), r.model);
@@ -400,10 +410,12 @@ export class Center extends DurableObject<Env> {
     const r = await this.saveJob({ name: d.name, model: d.model, instructions: d.instructions, context: d.context, origin: d.origin, when: d.when });
     return r.ok ? `Added "${d.name}", switched off. The owner turns it on in the app.` : r.error;
   }
-  async logRun(agent: string, status: string, summary: string) {
+  async logRun(agent: string, status: string, summary: string): Promise<string> {
+    if (this.one("select 1 from job_runs where id = ?", agent)) return this.finishRun(agent, status, summary);
     this.sql("insert into runs(at, agent, status, summary) values(?,?,?,?)", now(), agent, status, short(summary, 300));
     this.sql("delete from runs where id <= (select max(id) from runs) - 1000");
     if (status !== "ok") await this.notify("problems", status === "failed" ? `${agent} failed` : `${agent} is waiting for you`, summary, status === "failed" ? "health" : "queue");
+    return "Logged.";
   }
   async addBreak(what: string, agent = "", fromBot = false): Promise<Result<null>> {
     return this.wrap(async () => {
@@ -425,13 +437,16 @@ export class Center extends DurableObject<Env> {
   async saveRoutines(list: Row[], owner = ""): Promise<string> {
     const known = new Set(this.bots().map((b) => b.id)), odd = list.find((r) => !known.has(r.bot));
     if (odd) return `There is no bot "${odd.bot}". Use one of: ${[...known].join(", ")}.`;
+    const had = new Map(this.routines().map((r) => [r.id, r]));
+    // Keep a full prompt when a later list only holds the start of it.
+    const prompt = (r: Row) => { const old = had.get(r.id)?.prompt ?? "", p = String(r.prompt ?? "").slice(0, 30_000); return old.startsWith(p) ? old : p; };
     const rows: Routine[] = list.map((r) => ({
       id: ["claude", "duet"].includes(r.bot) && r.id ? r.id : [r.bot, owner, r.id || r.name].filter(Boolean).join(":"),
       bot: r.bot, ...(owner && { owner }), name: r.name, schedule: r.schedule || schedule(r.cron_expression ?? ""), enabled: r.enabled,
       nextRun: r.next_run_at ?? "", lastRun: r.last_run_at ?? "", lastStatus: (r.last_status ?? "").replace("ROUTINE_RUN_STATUS_", "").toLowerCase(),
-      apps: (r.apps ?? []).map((a: string) => a.replaceAll("_", " ")).sort(), prompt: (r.prompt ?? "").slice(0, 2000),
+      apps: (r.apps ?? []).map((a: string) => a.replaceAll("_", " ")).sort(), prompt: prompt(r), cron: r.cron_expression ?? "", model: r.model ?? had.get(r.id)?.model ?? "",
     }));
-    const before = new Map(this.routines().map((r) => [r.id, r.lastStatus]));
+    const before = new Map([...had].map(([id, r]) => [id, r.lastStatus]));
     this.ctx.storage.transactionSync(() => {
       // Claude lists Duet's routines with its own, so a new list from either replaces both.
       const from = new Set(rows.map((r) => r.bot));

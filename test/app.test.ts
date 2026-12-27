@@ -47,7 +47,7 @@ test("Claude connects, and each model is tested before use", async () => {
   assert.ok(key);
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
-  assert.equal((await bot.listTools()).tools.length, 8);
+  assert.equal((await bot.listTools()).tools.length, 7);
   await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
   const url = (n: string) => `https://api.anthropic.com/v1/claude_code/routines/${n}/fire`;
   assert.equal((await app.call("runner", { model: "opus", url: url("trig_o"), key: "sk-ant-oat01-opus" })).status, 200);
@@ -55,7 +55,7 @@ test("Claude connects, and each model is tested before use", async () => {
   await app.call("runner", { model: "sonnet", url: url("trig_s"), key: "sk-ant-oat01-sonnet" });
   await app.call("runner-test", { model: "opus" });
   assert.ok((await state()).runners.every((r: any) => !r.tested));
-  await tool("finish_run", { run_id: lastRun().run_id, status: "ok", summary: "my-agents" });
+  await tool("log_run", { agent: lastRun().run_id, status: "ok", summary: "my-agents" });
   assert.ok((await state()).runners.find((r: any) => r.model === "opus").tested);
   assert.ok(app.sent.some((x) => x.url.includes("push.apple")));
 });
@@ -81,7 +81,7 @@ test("the model decides which task runs, and past problems go with it", async ()
   await app.call("job-run", { id });
   let r = lastRun();
   assert.deepEqual([r.key, r.job, r.instructions, r.context, r.known_problems], ["Bearer sk-ant-oat01-sonnet", "Dashboard", "Build it.", "Focus on banks.", []]);
-  await tool("finish_run", { run_id: r.run_id, status: "failed", summary: "No prices" });
+  await tool("log_run", { agent: r.run_id, status: "failed", summary: "No prices" });
   const s = await state();
   assert.deepEqual([s.jobRuns[0].status, s.jobRuns[0].watch, s.breaks[0].agent, s.breaks[0].what], ["failed", "https://claude.ai/code/session_1", "Dashboard", "No prices"]);
   assert.equal((await app.call("notices")).body[0].title, "Dashboard failed");
@@ -90,7 +90,6 @@ test("the model decides which task runs, and past problems go with it", async ()
   await app.call("job-run", { id });
   r = lastRun();
   assert.deepEqual(r.known_problems, [{ what: "No prices", state: "fix holding", fix: "Use the backup source" }]);
-  assert.match(await tool("finish_run", { run_id: "nope", status: "ok", summary: "x" }), /no run nope/);
 });
 
 test("bots report routines, runs and problems", async () => {
@@ -101,6 +100,21 @@ test("bots report routines, runs and problems", async () => {
   assert.deepEqual([s.routines[0].schedule, s.routines[0].lastStatus, s.runs[0].status, s.breaks[0].state], ["Daily 9:00 AM UTC", "failed", "failed", "open"]);
   await app.call("fix", { id: s.breaks[0].id, fix: "Restarted" });
   assert.equal((await app.call("state")).body.breaks[0].state, "fix holding");
+});
+
+test("a Claude task moves here with its whole prompt, once", async () => {
+  const save = (prompt: string) => tool("save_routines", { routines: [{ id: "trig_m", name: "Kick_off", bot: "claude", enabled: true, cron_expression: "CRON_TZ=America/Toronto 31 0 * * 2-6", model: "claude-haiku-4-5", prompt }] });
+  const find = async () => (await state()).routines.find((r: any) => r.id === "trig_m");
+  await save("y".repeat(500));
+  assert.equal((await find()).movable, false);
+  await save("y".repeat(900));
+  await save("y".repeat(500));
+  assert.equal((await find()).movable, true);
+  assert.equal((await app.call("job-move", { id: "trig_m" })).status, 200);
+  assert.equal((await app.call("job-move", { id: "trig_m" })).status, 400);
+  const j = (await state()).jobs.find((x: any) => x.origin === "trig_m");
+  assert.deepEqual([j.name, j.model, j.on, j.instructions.length, j.schedule], ["Kick off", "haiku", false, 900, "Tue-Sat 12:31 AM Toronto"]);
+  await tool("save_routines", { routines: [{ id: "1", name: "Sweep", bot: "duet", enabled: true }] });
 });
 
 test("a bot can sign in with its own key, and only act as itself", async () => {

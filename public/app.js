@@ -117,7 +117,8 @@ const V = {
     for (const r of [...others].sort((a, b) => a.bot.localeCompare(b.bot))) {
       const bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
       out.push(fold("r-" + r.id, el("div", { class: "row r-r" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : "green"), r.name), el("span", { class: "m" }, name(r.bot) + (r.owner ? ` · ${r.owner}` : "")), el("span", {}, r.schedule || "No schedule"), el("span", { class: "m s" }, !r.enabled ? "Paused" : r.lastRun ? `Last ran ${when(r.lastRun)}` : "Not run yet")),
-        el("div", { class: "in" }, r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null, web(B(r.bot)?.home) && link(B(r.bot).home, `Open ${name(r.bot)}`))));
+        el("div", { class: "in" }, r.moved && el("p", {}, "This one also runs from this app now. Pause it in Claude so it doesn’t run twice."),
+          r.movable && el("div", {}, el("p", { style: "margin-bottom:8px" }, "Move it here to pause it, edit it or change its model from this app. It starts switched off."), el("button", { class: "btn pri", onclick: change("job-move", { id: r.id }, "Moved. Turn it on when you’re ready.") }, "Move here")), r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null, web(B(r.bot)?.home) && link(B(r.bot).home, `Open ${name(r.bot)}`))));
     }
     out.push(...noted.map((a) => el("div", { class: "row r-r" }, el("h3", {}, a.name), el("span", { class: "m" }, name(a.bot)), el("span", {}, a.runs || "Not stated"), el("span", { class: "m s" }, "From your notes"))));
     if (S.routinesSeen && others.length) out.push(el("p", { class: "m s", style: "margin-top:12px" }, `Claude and Duet lists are from ${when(S.routinesSeen)}.`));

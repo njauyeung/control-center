@@ -115,7 +115,7 @@ export function schedule(cron: string): string {
 }
 
 export type Routine = {
-  id: string; bot: string; owner?: string; name: string; schedule: string; enabled: boolean; nextRun: string; lastRun: string; lastStatus: string; apps: string[]; prompt: string;
+  id: string; bot: string; owner?: string; name: string; schedule: string; enabled: boolean; nextRun: string; lastRun: string; lastStatus: string; apps: string[]; prompt: string; cron?: string; model?: string;
 };
 export type Finding = { level: "fix" | "look" | "save"; title: string; detail: string };
 const n = (c: number, w: string) => `${c} ${w}${c === 1 ? "" : "s"}`;
