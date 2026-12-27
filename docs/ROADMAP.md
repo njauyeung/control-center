@@ -4,8 +4,28 @@ Each step is useful on its own. Don't start one until the step before it is in d
 
 - [x] **0.2 On your phone.** Web app, notifications, connector.
 - [x] **0.4 Control.** The app owns Claude's schedules: pause, run, edit, switch models, and learn from past problems. Replaces chat.
-- [ ] **0.5 Other bots.** Start Grok Bot jobs the same way, and show Muse and Duet schedules.
-- [ ] **0.6 Decisions flow back.** Finish a queue item in the app and have its agent act on it at the next run.
-- [ ] **0.7 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
-- [ ] **0.8 Trends.** Keep daily run and queue counts to show what is growing.
+- [ ] **0.5 One adapter per bot.** See the plan below.
+- [ ] **0.6 Decisions flow back.** See the plan below.
+- [ ] **0.7 Switch bots.** See the plan below.
+- [ ] **0.8 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
+- [ ] **0.9 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.
+
+## Plan for 0.5 to 0.7 (proposed 2026-12-27)
+
+One shared connector at `/mcp`, and one adapter file per bot in `src/bots/`. Claude and Duet get separate adapters: they share an account, but only Claude can be started from outside.
+
+| Bot | How a run starts | How the app switches a job off |
+|---|---|---|
+| Claude | At once, through a runner's API trigger | It stops sending the start |
+| Grok Bot | At once, through a routine's webhook | It stops sending the start |
+| Duet | At its next check-in | The check-in gets no work |
+| Muse | At its next check-in | The check-in gets no work |
+
+Each adapter says what its bot can do (start, stop, report, take decisions). The page only shows controls that bot supports. Each has its own test: start or check in, read the agents repo, report back. A bot can't be given work until its test passes.
+
+**Decisions.** The app never edits queue files. It saves the owner's decision (approve, edit, skip) and hands it once to the bot that made the item. That bot does the work, reports the result, and removes the queue file as it does now. Each approval covers one item and the exact text shown.
+
+**Switching.** A job can move to another bot only when that bot has passed its test and can reach every app the job needs. One bot holds a run at a time. The owner switches by hand first; the app may suggest a switch, never make one, until that has proved reliable. A run that may already have sent something is never handed over automatically.
+
+**Order.** Claude, then Grok Bot, then Duet, then Muse. Then decisions, starting with an agent that sends nothing. Then switching.
