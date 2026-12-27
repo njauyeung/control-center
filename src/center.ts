@@ -265,8 +265,8 @@ export class Center extends DurableObject<Env> {
   }
   /** Claude can describe its own tasks but not hand them over, so a copy is made here from the saved prompt. */
   private movable(r: Routine): boolean {
-    // About 500 characters means an older list that only kept the start.
-    if (r.bot !== "claude" || !r.prompt || Math.abs(r.prompt.length - 500) < 6) return false;
+    // Anything shorter may be a summary, or only the start of the prompt.
+    if (r.bot !== "claude" || r.prompt.length < 520) return false;
     try { fromCron(r.cron ?? ""); return true; } catch { return false; }
   }
   async moveRoutine(id: string): Promise<Result<{ id: string }>> {
