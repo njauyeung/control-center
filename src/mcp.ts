@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Center } from "./center.ts";
 
 export async function mcp(request: Request, center: DurableObjectStub<Center>, only = ""): Promise<Response> {
-  const server = new McpServer({ name: "control-center", version: "0.2.0" });
+  const server = new McpServer({ name: "control-center", version: "0.3.0" });
   const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
   const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
