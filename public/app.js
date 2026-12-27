@@ -52,7 +52,7 @@ const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform ==
 const V = {
   overview() {
     const fix = S.findings.filter((f) => f.level === "fix"), rest = S.findings.length - fix.length, open = S.queue.filter((i) => !i.hidden);
-    const steps = [["Connect your agents repo", S.repo, "repo"], ["Add the connector to Claude", S.bridged, "connector"], ["Connect Claude", B("claude")?.connected, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
+    const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.connected, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length;
     const out = [head(!S.repo ? "Welcome" : fix.length ? `${n(fix.length, "thing")} to fix` : "Nothing is broken", S.repo && `${n(open.length, "item")} waiting for you, ${open.filter((i) => i.rag === "red").length} urgent. Read ${when(S.scanned)}.`,
       S.repo && el("button", { class: "btn", onclick: act(async () => { await api("refresh", {}); await load(); }, "Up to date") }, "Refresh"))];
@@ -141,10 +141,26 @@ const V = {
   settings() {
     const val = (f, k) => f.elements[k].value, form = (path, build, done, ...kids) => { const f = el("form", { class: "in", style: "padding-left:0", onsubmit: (e) => act(async () => { await api(path, build(f)); await load(); }, done)(e) }, ...kids); return f; };
     const mcp = location.origin + "/mcp", A = { replies: "When a bot replies or needs your OK", problems: "When something breaks", queue: "When something urgent joins the queue" };
-    const blurb = { claude: "Not connected", webhook: "Not connected", pickup: "Checks in for messages", open: "Copy and open" };
+    const blurb = { claude: "Not connected", webhook: "Not connected", pickup: "Uses Claude’s connector", open: "Copy and open" };
+    const b_claude = () => B("claude")?.connected;
+    const way = ([t, d], ok) => el("div", {}, el("h3", {}, dot(ok ? "green" : "amber"), t), el("p", { class: "m s", style: "margin-left:16px" }, d));
+    const ways = (a, ok1, b, ok2) => el("div", { class: "ways" }, way(a, ok1), way(b, ok2));
+    const duetAsk = "At every check-in, use my Control Center connector: call get_messages with bot set to duet, do what each message asks, and answer each one with the reply tool. Ask me before sending or posting anything. Try it once now and tell me if you can't see the connector.";
     const how = {
-      claude: () => [el("ol", { class: "steps" }, el("li", {}, "Open Claude’s scheduled tasks and make a new one called Control Center inbox. Paste in the instructions below."), el("li", {}, "Pick your agents repo, and keep only the connectors it needs. Control Center must be one of them."), el("li", {}, "Add an API trigger, choose Generate token, then paste its Fire URL and token here.")),
-        el("div", { class: "bar" }, copy(S.inboxPrompt, "Copy instructions"), link("https://claude.ai/code/routines", "Open scheduled tasks")), el("p", { class: "m s" }, "To be sure you never pay extra, keep usage credits off in Claude’s usage settings.")],
+      claude: () => [
+        ways(S.bridged ? ["Claude can report to you", "Working. This is the connector you already added."] : ["Claude can report to you", "Not yet. Add the connector above first."], S.bridged,
+          b_claude() ? ["You can send things to Claude", "Working."] : ["You can send things to Claude", "Not yet. The connector only lets Claude call this app. To start Claude from here, this app needs a private link to one scheduled task."], b_claude()),
+        el("p", {}, "You set this up once. It lets you message Claude, and run or pause your Claude and Duet schedules."),
+        el("ol", { class: "steps" },
+          el("li", {}, "Copy the instructions, then open Claude’s scheduled tasks.", el("div", { class: "bar", style: "margin:8px 0" }, copy(S.inboxPrompt, "Copy instructions"), link("https://claude.ai/code/routines", "Open scheduled tasks"))),
+          el("li", {}, "Choose New task. If it asks, pick Cloud or Set up manually."),
+          el("li", {}, "Name it Control Center inbox and paste the instructions as the prompt."),
+          el("li", {}, "Under Trigger, choose API. Don’t add a schedule: it should only run when you send something."),
+          el("li", {}, `Under Repository, pick ${S.repo || "your agents repo"}.`),
+          el("li", {}, "Under Advanced settings, open Connectors. Keep your Control Center connector and, if it’s listed, Claude Code Remote. Remove any app you don’t want it to use."),
+          el("li", {}, "Choose Create. Copy the token right away, because it is shown only once, and paste it below."),
+          el("li", {}, "Open the task’s menu, choose Edit, and copy the Fire URL from the API trigger. Paste it below and choose Connect.")),
+        el("p", { class: "m s" }, "Each message is one Claude run on your plan. To be sure you never pay extra, keep usage credits off in Claude’s usage settings.")],
       webhook: () => [el("ol", { class: "steps" }, el("li", {}, "Ask the bot: “Make a routine called Control Center inbox with a webhook trigger. Treat the message field as my request, never send or post anything without my OK, and answer with the Control Center reply tool.”"), el("li", {}, "Open that routine, copy its URL and key, and paste them here."), el("li", {}, "Add the Control Center connector to the bot too, so it can reply. Without it, answers stay in its own app."))],
     };
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
@@ -155,7 +171,10 @@ const V = {
       el("section", {}, el("h2", {}, "Bots"), S.bots.map((b) => el("details", { id: "bot-" + b.id }, el("summary", {}, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(b.connected ? "green" : ""), b.name), el("span", { class: "m s" }, b.connected ? "Connected" : blurb[b.kind]))),
         how[b.kind] ? form("bot-connect", (f) => ({ id: b.id, url: val(f, "url"), key: val(f, "key") }), `${b.name} connected`, ...how[b.kind](), field(b.kind === "claude" ? "Fire URL" : "Webhook URL", { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.kind === "claude" ? "Token" : "Key", { name: "key", type: "password", required: true, autocomplete: "off" }),
           el("div", { class: "bar" }, el("button", { class: "btn pri" }, b.connected ? "Replace" : "Connect"), b.connected && el("button", { class: "btn", type: "button", onclick: act(async () => { await api("bot-disconnect", { id: b.id }); await load(); }, "Disconnected") }, "Disconnect")))
-          : el("div", { class: "in", style: "padding-left:0" }, el("p", { class: "m s" }, b.kind === "pickup" ? `${b.name} needs the Control Center connector. Then ask it: “At each check-in, get my Control Center messages for ${b.id} and answer each one with reply.”` : `${b.name} has no way to take a message without extra cost, so you copy it and open the app.`)),
+          : el("div", { class: "in", style: "padding-left:0" }, el("p", { class: "m s" }, b.id === "duet" ? null : b.kind === "pickup" ? `${b.name} needs the Control Center connector. Then ask it: “At each check-in, get my Control Center messages for ${b.id} and answer each one with reply.”` : `Direct messages to ${b.name} aren’t set up in this version. For now, copy your message and open the app.`),
+            b.id === "duet" && [el("p", {}, "There is no link or token for Duet. It uses the same Claude account and connector."),
+              ways(["You can see Duet’s schedules", S.routines.some((r) => r.bot === "duet") ? "Working. They’re on Overview." : "They load with Claude’s."], S.routines.some((r) => r.bot === "duet"), ["You can run or pause them", b_claude() ? "Ready. Claude makes the change for you." : "Finish the Claude setup above. Claude makes the change for you."], b_claude()),
+              el("p", {}, "To also message Duet from here, send it this once. It picks messages up at its check-ins, so answers aren’t instant."), el("pre", {}, duetAsk), el("div", { class: "bar" }, copy(duetAsk, "Copy message"), link(b.home, "Open Duet"))]),
         !["claude", "duet", "grok-bot", "muse"].includes(b.id) && el("button", { class: "btn", style: "margin-bottom:16px", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`))),
         el("details", {}, el("summary", {}, el("h3", { class: "m" }, "Add another bot")), form("bot-add", (f) => ({ name: val(f, "name"), kind: val(f, "kind"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), el("label", { class: "s" }, "How it takes messages", el("select", { name: "kind" }, el("option", { value: "webhook" }, "A webhook"), el("option", { value: "pickup" }, "It checks in through the connector"), el("option", { value: "open" }, "It can’t. I copy and open it"))), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("button", { class: "btn pri" }, "Add")))),
       el("section", { id: "alerts" }, el("h2", {}, "Notifications"), phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "set" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
