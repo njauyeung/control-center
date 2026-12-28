@@ -4,7 +4,7 @@ One private web app for every AI bot you run. See what they are doing, switch sc
 
 - **Overview:** what is broken, what is running, and what runs next
 - **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
-- **Queue:** everything waiting for you, most urgent first
+- **Queue:** everything waiting for you, most urgent first. Approve, edit, skip or ask for changes, and the bot that made it gets your answer
 - **Agents and memory:** every file, app and repo each agent reads
 - **Health:** what to fix, where tokens are wasted, and past problems, which are sent along with each job's next run
 

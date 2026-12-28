@@ -6,7 +6,7 @@ One connector, one folder per bot. Every bot connects to the same address, `/mcp
 |---|---|---|---|
 | [`claude/`](claude/README.md) | This app sends it the job | Sign-in from claude.ai | Built. Owner is testing |
 | [`grok-bot/`](grok-bot/README.md) | This app wakes it, then it collects | Sign-in from cursor.com | Shared side built. Not tried on the real bot |
-| [`duet/`](duet/README.md) | It checks in twice a day and collects | Shares Claude's sign-in, and says it is Duet | Shared side built. Not tried on the real bot |
+| [`duet/`](duet/README.md) | Each channel keeps a call open and wakes when there is work | Shares Claude's sign-in, and says which channel it is | Built. Wake-up test on a real channel is next |
 | [`muse/`](muse/README.md) | It checks in twice a day and collects | Its own key | Shared side built. Not tried on the real bot |
 
 **Are you one of these bots, here to finish your side? Follow [BUILD.md](BUILD.md).**
@@ -26,9 +26,9 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 |---|---|---|---|---|---|
 | `log_run`, `report_problem`, `save_routines` | Yes | Yes | Yes | Yes | Built |
 | `list_agents`, `get_agent`, `get_health` | Yes | Yes | Yes | Yes | Built |
-| `get_work` (collect due jobs and schedule changes, once each) | For Duet | Yes | Yes | Yes | Built |
+| `wait_for_work` (a Duet channel waits for the owner's answers) | For Duet | No | Yes | No | Built |
+| `get_work` (collect due jobs, schedule changes and answers to queue items, once each) | No | Yes | No | Yes | Built |
 | `save_job` (suggest a job, saved switched off) | Yes | No | No | No | Built |
-| `get_decisions` (collect what the owner approved, edited or skipped in the queue) | Yes | Yes | Yes | Yes | Next |
 
 ## How work moves
 

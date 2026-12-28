@@ -6,28 +6,31 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } from "@modelcontextprotocol/client";
+import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { connect, PASSWORD, start } from "./local.ts";
 
-let app: Awaited<ReturnType<typeof start>>, bot: Client, queueUp = true;
+let app: Awaited<ReturnType<typeof start>>, bot: Client, claudeKey = "", queueUp = true;
 const long = "x".repeat(110);
 
 before(async () => {
   const dir = mkdtempSync(join(tmpdir(), "repo-")), a = join(dir, "me-agents-abc/agents/jobs");
   mkdirSync(join(a, "data/queue"), { recursive: true });
   mkdirSync(join(a, "skills"), { recursive: true });
+  writeFileSync(join(dir, "me-agents-abc/README.md"), '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Drafts", daily |\n');
   writeFileSync(join(a, "instructions.md"), "Find jobs. Read `skills/" + long + ".md`.");
   writeFileSync(join(a, "skills", long + ".md"), "A long name.");
   writeFileSync(join(a, "data/queue/1.json"), JSON.stringify({ id: "1", title: "Apply", rag: "red" }));
   const q = join(dir, "me-my-queue-abc/queues");
   for (const f of ["jobs", "handoffs"]) mkdirSync(join(q, f), { recursive: true });
   writeFileSync(join(q, "jobs/README.md"), "Roles to apply to.");
-  writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber" }));
+  writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber", draft: "Hi Sam", details: { subject: "Hello" } }));
   writeFileSync(join(q, "handoffs/3.json"), JSON.stringify({ id: "3", title: "For another bot", rag: "green" }));
   const pack = (name: string) => execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, name]);
   const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc");
   app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : agents));
 });
-after(async () => { await bot?.close(); await app.mf.dispose(); });
+after(async () => { for (const c of signedIn.values()) await c.close(); await bot?.close(); await app.mf.dispose(); });
 
 test("nothing works before signing in", async () => {
   assert.equal((await app.call("state")).status, 401);
@@ -70,6 +73,7 @@ test("Claude connects, and must reach every model before use", async () => {
   assert.equal(await connect(app.url, "wrong password"), "");
   const key = await connect(app.url, PASSWORD);
   assert.ok(key);
+  claudeKey = key;
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
   assert.equal((await bot.listTools()).tools.length, 8);
@@ -126,16 +130,25 @@ test("bots report routines, runs and problems", async () => {
   assert.equal((await app.call("state")).body.breaks[0].state, "fix holding");
 });
 
-const work = async (name: string, reporter = "") => JSON.parse(await tool("get_work", { bot: name, reporter }));
+const signedIn = new Map<string, Client>();
+/** Each bot arrives with its own sign-in: Muse with a key, Grok Bot from cursor.com. */
+const work = async (name: string, reporter = "") => {
+  if (!signedIn.has(name)) {
+    const key = name === "muse" ? (await app.call("key", { id: "muse" })).body.key : await connect(app.url, PASSWORD, "https://www.cursor.com/agents/mcp/oauth/callback"), c = new Client({ name, version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+    signedIn.set(name, c);
+  }
+  return JSON.parse(((await signedIn.get(name)!.callTool({ name: "get_work", arguments: { bot: name, reporter } })).content as any)[0].text);
+};
 
 test("a bot that checks in is tested, then collects each run once", async () => {
   const id = (await app.call("job-save", { name: "Brief", model: "opus", instructions: "Write it.", when: { days: [1], monthday: 0, time: "08:00", tz: "America/Toronto" } })).body.id;
   assert.equal((await app.call("job-save", { id, bot: "nobody" })).status, 400);
-  await app.call("job-save", { id, bot: "duet" });
-  assert.match((await app.call("job-turn", { id, on: true })).body.error, /Test Duet|Set up Duet/);
-  assert.deepEqual(await work("duet"), { jobs: [], changes: [] });
-  await app.call("runner-test", { bot: "duet" });
-  const [t] = (await work("duet")).jobs;
+  await app.call("job-save", { id, bot: "muse" });
+  assert.match((await app.call("job-turn", { id, on: true })).body.error, /Test Muse|Set up Muse/);
+  assert.deepEqual(await work("muse"), { jobs: [], changes: [] });
+  await app.call("runner-test", { bot: "muse" });
+  const [t] = (await work("muse")).jobs;
   assert.match(t.instructions, /me\/agents/);
   await tool("log_run", { agent: t.id, status: "ok", summary: "my-agents. Attio" });
   assert.equal((await app.call("job-turn", { id, on: true })).status, 200);
@@ -144,33 +157,75 @@ test("a bot that checks in is tested, then collects each run once", async () => 
   await app.call("job-run", { id });
   assert.match((await app.call("job-run", { id })).body.error, /already waiting/);
   assert.equal(app.sent.length, fires);
-  assert.match((await work("claude")).error, /directly/);
-  assert.deepEqual((await work("muse")).jobs, []);
-  const got = await work("duet");
+  assert.deepEqual((await work("grok-bot")).jobs, []);
+  const got = await work("muse");
   assert.deepEqual([got.jobs.length, got.jobs[0].instructions, /log_run/.test(got.how)], [1, "Write it.", true]);
-  assert.deepEqual((await work("duet")).jobs, []);
+  assert.deepEqual((await work("muse")).jobs, []);
   await tool("log_run", { agent: got.jobs[0].id, status: "ok", summary: "Written" });
 
   // Pausing, or moving the job to another bot, takes back a run nobody has collected.
   await app.call("job-run", { id });
   await app.call("job-turn", { id, on: false });
-  assert.deepEqual((await work("duet")).jobs, []);
+  assert.deepEqual((await work("muse")).jobs, []);
   await app.call("job-run", { id });
   await app.call("job-save", { id, bot: "claude" });
-  assert.deepEqual((await work("duet")).jobs, []);
+  assert.deepEqual((await work("muse")).jobs, []);
 });
 
-test("a schedule a bot keeps itself can be paused and adjusted from here", async () => {
-  await tool("save_routines", { routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true }, { id: "trig_c", name: "Mine", bot: "claude", enabled: true }] });
+test("a Duet channel sleeps until the owner decides, then gets exactly that", async () => {
+  await app.call("repo", { repo: "me/agents", token: "", queue: "me/my-queue" });
+  const s = await state(), item = s.queue.find((i: any) => i.id === "2");
+  assert.deepEqual([item.bot, item.can, item.subject, s.channels.map((c: any) => [c.name, c.state])], ["duet", false, "Hello", [["jobs", ""]]]);
+  assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi" })).body.error, /Set up the jobs channel/);
+
+  // An older connection can't wait. It is told to stop, not to try again.
+  assert.match(await tool("wait_for_work", { channel: "jobs" }), /can't wait/);
+  assert.equal((await state()).channels[0].state, "can't wait");
+  assert.match(await tool("wait_for_work", { channel: "nope" }), /no channel called/);
+
+  const tasks = new TasksClientExtension(), duet = new NewClient({ name: "duet", version: "1" }, { extensions: [tasks], versionNegotiation: { mode: "auto" } } as any);
+  await duet.connect(new NewTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${claudeKey}` } } }));
+  const open = async () => { const r: any = await tasks.callTool({ name: "wait_for_work", arguments: { channel: "jobs" } }); return (r.task ?? r).taskId as string; };
+  const wake = async (id: string) => { for (let n = 0; n < 40; n++) { const t: any = await tasks.get(id); if (t.status !== "working") return t.status === "completed" ? JSON.parse(t.result.content[0].text) : t.status; await new Promise((r) => setTimeout(r, 500)); } throw Error("never woke"); };
+  const say = (agent: string, status: string, summary: string) => duet.callTool({ name: "log_run", arguments: { agent, status, summary } });
+
+  const first = await open();
+  assert.ok(first);
+  assert.equal(((await tasks.get(first)) as any).status, "working");
+  assert.equal((await app.call("channel-test", { name: "jobs" })).status, 200);
+  let got = await wake(first);
+  assert.deepEqual([got.decisions.length, got.decisions[0].decision, /call wait_for_work again/.test(got.how)], [1, "test", true]);
+  assert.deepEqual(await wake(first), got);
+  await say(got.decisions[0].id, "ok", `Code ${got.decisions[0].text}`);
+  assert.ok((await state()).channels[0].tested);
+
+  // Two answers in a row arrive together. Changing your mind replaces the first answer.
+  const second = await open();
+  assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "revise" })).body.error, /what should change/);
+  await app.call("decide", { agent: "jobs", id: "2", action: "skip" });
+  await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi Sam!", subject: "Hello again" });
+  await tool("save_routines", { routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true }, { id: "trig_h", name: "Built in", bot: "duet", enabled: true }, { id: "trig_c", name: "Mine", bot: "claude", enabled: true }] });
   assert.match((await app.call("change", { id: "trig_c", action: "pause" })).body.error, /Move it/);
+  assert.match((await app.call("change", { id: "trig_h", action: "pause" })).body.error, /looks after that one itself/);
   assert.equal((await app.call("change", { id: "trig_d", action: "delete" })).status, 400);
   await app.call("change", { id: "trig_d", action: "adjust", detail: "Run at 8" });
   await app.call("change", { id: "trig_d", action: "pause" });
-  const { changes } = await work("duet");
-  assert.deepEqual(changes.map((c: any) => [c.routine_id, c.action]), [["trig_d", "pause"]]);
-  await tool("log_run", { agent: changes[0].id, status: "ok", summary: "Paused it" });
-  const s = await state();
-  assert.deepEqual([s.routines.find((r: any) => r.id === "trig_d").enabled, s.changes[0].status, s.changes[0].note], [false, "ok", "Paused it"]);
+  got = await wake(second);
+  const [d] = got.decisions, [c] = got.changes;
+  assert.deepEqual([got.decisions.length, d.item, d.decision, d.text, d.subject, d.shown], [1, "2", "approve", "Hi Sam!", "Hello again", "Hi Sam"]);
+  assert.deepEqual([got.changes.length, c.routine_id, c.action], [1, "trig_d", "pause"]);
+  assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "skip" })).body.error, /already being worked on/);
+  await say(c.id, "ok", "Paused it");
+  await say(d.id, "ok", "Sent");
+  const after = await state();
+  assert.deepEqual([after.routines.find((r: any) => r.id === "trig_d").enabled, after.queue.some((i: any) => i.id === "2"), after.changes[0].note], [false, false, "Paused it"]);
+
+  // One wait per channel: a new one ends the old one, and nothing is handed over twice.
+  const third = await open(), fourth = await open();
+  assert.equal(await wake(third), "cancelled");
+  assert.equal(((await tasks.get(fourth)) as any).status, "working");
+  await assert.rejects(tasks.get("made-up"));
+  await duet.close();
 });
 
 test("Grok Bot is woken, and only gets changes for its own schedules", async () => {

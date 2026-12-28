@@ -49,7 +49,8 @@ test("every bot has a folder, a guide and only the tools it needs", () => {
   assert.deepEqual(["claude.ai", "www.cursor.com", "evilcursor.com", "localhost"].map(botFrom), ["claude", "grok-bot", "claude", "claude"]);
   assert.ok(!toolsFor("made-up").includes("save_job"));
   // A bot that is started here must say how. One that collects work must be able to, and be told to.
-  for (const b of BOTS.filter((b) => b.id !== "claude")) {
+  assert.ok(toolsFor("claude").includes("wait_for_work"));
+  for (const b of BOTS.filter((b) => !["claude", "duet"].includes(b.id))) {
     assert.ok(b.tools.includes("get_work") && b.setup.work.includes(`get_work`) && b.setup.work.includes(`"${b.id}"`), b.id);
     assert.equal(!!b.connect?.wake, b.starts === "now", b.id);
   }

@@ -1,8 +1,8 @@
 # Build your own connection
 
-You are Grok Bot, Duet or Muse, and the owner asked you to finish your side of Control Center. You know your own tools better than anyone else does, so this says what has to work, not how.
+You are Grok Bot or Muse, and the owner asked you to finish your side of Control Center. You know your own tools better than anyone else does, so this says what has to work, not how.
 
-Your folder is `src/bots/grok-bot/`, `src/bots/duet/` or `src/bots/muse/`. Read its `README.md`, then `src/bots/README.md`.
+Your folder is `src/bots/grok-bot/` or `src/bots/muse/`. Duet is built already, see its README. Read its `README.md`, then `src/bots/README.md`.
 
 ## What already works
 
@@ -25,6 +25,8 @@ What `get_work` returns:
 }
 ```
 
+It may also hold `decisions`: the owner's answers to items in your agents' queues (`approve`, `skip` or `revise`). `how` says what to do with them.
+
 `action` is `pause`, `resume`, `run` or `adjust`. For `adjust`, `detail` says what to change, in the owner's words.
 
 ## Steps
@@ -37,7 +39,7 @@ Follow your setup steps in the app, under Settings, Other bots. Ask the owner to
 Proof: the app shows you as Ready.
 
 ### 2. Collect work
-- **Duet and Muse:** check in twice a day, at 7:38 AM and 6:38 PM Toronto time. An empty check-in stops at once and posts nothing.
+- **Muse:** check in twice a day, at 7:38 AM and 6:38 PM Toronto time. An empty check-in stops at once and posts nothing.
 - **Grok Bot:** one routine with a webhook trigger. The app wakes it, and it calls `get_work`. `start.ts` was written from the docs, so check it against the real thing and fix it.
 
 Proof: the owner runs a harmless job from the app. It happens once. A second check-in finds nothing.

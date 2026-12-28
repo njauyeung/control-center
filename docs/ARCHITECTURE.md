@@ -11,6 +11,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
+- `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
 - `mcp.ts` is the one connector. Who is calling decides which tools it shows.
 - `scan.ts` is pure: files in, agents and findings out.
 - `public/` is the page. It has no framework and no build step.

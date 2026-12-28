@@ -48,6 +48,9 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "runner": return out(await c.connectLink(s("bot") || "claude", s("url"), s("key")));
     case "runner-test": return out(await c.testBot(s("bot") || "claude"));
     case "runner-drop": return out(await c.dropLink(s("bot") || "claude"));
+    case "decide": return out(await c.decide(d));
+    case "undecide": await c.undecide(s("id")); return json({ ok: true });
+    case "channel-test": return out(await c.testChannel(s("name")));
     case "change": return out(await c.changeRoutine(s("id"), s("action"), s("detail")));
     case "change-cancel": await c.cancelChange(s("id")); return json({ ok: true });
     case "restore": return out(await c.restore(d));
@@ -75,7 +78,7 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
   };
   const show = async (req: Awaited<ReturnType<OAuthHelpers["parseAuthRequest"]>>, error = "") => {
     const d = await oauth.describeConsent(req), c = await oauth.beginConsent(req);
-    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, collect the work you set up for it, report its runs and schedules, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
+    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, receive the answers and work you send it, report its runs and schedules, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><label>Control Center password<input type="password" name="password" autocomplete="current-password" autofocus></label>${error && `<p class="e" role="alert">${esc(error)}</p>`}<button name="go" value="yes">Allow</button><button name="go" value="no">Cancel</button></form>`, c.headers, error ? 400 : 200);
   };
   try {
