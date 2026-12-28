@@ -284,7 +284,13 @@ function gate(setPassword) {
   $main.replaceChildren(el("div", { class: "gate" }, el("h1", {}, "Control Center"), el("form", { onsubmit: act(async () => { await api("sign-in", { password: pw.value }); await load(); }) }, pw, el("button", { class: "btn pri" }, "Sign in"))));
 }
 async function load() {
-  try { S = await api("state"); go(location.hash.slice(1)); } catch (e) {
+  try {
+    const was = S?.build;
+    S = await api("state");
+    // The app was updated while this page was open. Get the new page, so it matches the server.
+    if (was && was !== S.build) return location.reload();
+    go(location.hash.slice(1));
+  } catch (e) {
     if (!e.gate) $main.replaceChildren(el("h1", {}, "Can’t load right now"), el("p", { class: "m", style: "margin:8px 0 16px" }, e.message), el("button", { class: "btn", onclick: load }, "Try again"));
   }
 }

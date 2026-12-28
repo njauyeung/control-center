@@ -10,5 +10,6 @@
   // No id: Cloudflare creates this store on the first deploy.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "triggers": { "crons": ["*/30 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "version_metadata": { "binding": "VERSION" }
 }

@@ -11,6 +11,7 @@ export interface Env {
   ASSETS: Fetcher;
   OAUTH_KV: KVNamespace;
   APP_PASSWORD?: string;
+  VERSION?: { id: string };
 }
 /** RPC loses error types, so expected failures travel as values. */
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
