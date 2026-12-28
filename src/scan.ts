@@ -1,5 +1,5 @@
 /** Works out what each agent is, when it runs and what it reads, from the files in the agents repo. */
-import type { Bot } from "./bots.ts";
+import type { Bot } from "./bots/index.ts";
 
 export type Read = { category: string; name: string; words: number };
 export type Agent = {

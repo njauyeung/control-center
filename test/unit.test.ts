@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_BOTS } from "../src/bots.ts";
-import { checkLink, checkWhen, describe, fire, fromCron, nextRun, UserError } from "../src/jobs.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { checkLink, fire } from "../src/bots/claude/start.ts";
+import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
+import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
 import { findings, type Routine, scan, schedule } from "../src/scan.ts";
 
@@ -14,7 +16,7 @@ const files = new Map([
   ["agents/jobs/instructions.md", "Find jobs."],
   ["agents/_old/instructions.md", "Ignored."],
 ]);
-const s = scan(files, DEFAULT_BOTS, "duet", "me/agents");
+const s = scan(files, BOTS, "duet", "me/agents");
 const routine = (r: Partial<Routine>): Routine => ({ id: "1", bot: "claude", name: "A", schedule: "", enabled: true, nextRun: "", lastRun: "", lastStatus: "succeeded", apps: [], prompt: "", ...r });
 
 test("reads agents, what they use and their queue", () => {
@@ -37,6 +39,15 @@ test("writes schedules in plain words", () => {
   assert.equal(schedule("CRON_TZ=America/Toronto 47 6 * * 2-6"), "Tue-Sat 6:47 AM Toronto");
   assert.equal(schedule("36 0,12 * * *"), "Daily 12:36 AM, 12:36 PM UTC");
   assert.equal(schedule("*/5 * * * *"), "*/5 * * * *");
+});
+
+test("every bot has a folder, a guide and only the tools it needs", () => {
+  const folders = readdirSync("src/bots", { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name).sort();
+  assert.deepEqual(folders, BOTS.map((b) => b.id).sort());
+  for (const f of folders) assert.match(readFileSync(`src/bots/${f}/README.md`, "utf8"), /## Done when/);
+  assert.deepEqual(BOTS.filter((b) => b.tools.includes("save_job")).map((b) => b.id), ["claude"]);
+  assert.deepEqual(["claude.ai", "www.cursor.com", "evilcursor.com", "localhost"].map(botFrom), ["claude", "grok-bot", "claude", "claude"]);
+  assert.ok(!toolsFor("made-up").includes("save_job"));
 });
 
 const link = "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire";

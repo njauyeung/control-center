@@ -130,6 +130,17 @@ test("a bot can sign in with its own key, and only act as itself", async () => {
   await assert.rejects(join(key));
 });
 
+test("Grok Bot signs in on the same connector and gets its own tools", async () => {
+  const key = await connect(app.url, PASSWORD, "https://www.cursor.com/agents/mcp/oauth/callback"), grok = new Client({ name: "grok", version: "1" });
+  await grok.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+  assert.ok(!(await grok.listTools()).tools.some((t) => t.name === "save_job"));
+  await grok.callTool({ name: "save_routines", arguments: { reporter: "Events", routines: [{ name: "Mine", bot: "claude", enabled: true }] } });
+  const s = await state();
+  assert.deepEqual(s.routines.filter((r: any) => r.name === "Mine").map((r: any) => r.bot), ["grok-bot"]);
+  assert.ok(s.bots.find((b: any) => b.id === "grok-bot").seen);
+  await grok.close();
+});
+
 test("each Grok bot reports its own list without erasing the others", async () => {
   const save = (reporter: string, name: string, b = "grok-bot") => bot.callTool({ name: "save_routines", arguments: { reporter, routines: [{ name, bot: b, enabled: true }] } });
   await save("Events", "Luma scan"); await save("LinkedIn", "Old"); await save("LinkedIn", "Comments");

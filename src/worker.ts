@@ -1,7 +1,7 @@
 /** The front door: sign-in, the page, its API, and the connector bots use. */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { Center, type Env, type Result } from "./center.ts";
-import { KEY_PREFIX } from "./bots.ts";
+import { botFrom, KEY_PREFIX } from "./bots/index.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -83,7 +83,7 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
     const ok = await center(env).signIn(String(form.get("password") ?? ""), who(request));
     const approved = await oauth.approveConsent(request, handle, {});
     if (!ok.ok) return await show(approved.request, ok.error);
-    const { redirectTo } = await oauth.completeAuthorization({ request: approved.request, userId: "me", metadata: {}, scope: approved.request.scope, props: {} });
+    const { redirectTo } = await oauth.completeAuthorization({ request: approved.request, userId: "me", metadata: {}, scope: approved.request.scope, props: { bot: botFrom(new URL(approved.request.redirectUri).hostname) } });
     approved.headers.set("Location", redirectTo);
     return new Response(null, { status: 302, headers: approved.headers });
   } catch (e) {
@@ -105,7 +105,8 @@ const app = {
     return res;
   },
 };
-const connector = { fetch: (request: Request, env: AppEnv) => mcp(request, center(env)) };
+// Sign-ins made before bots were told apart carry no name. Only Claude had connected by then.
+const connector = { fetch: (request: Request, env: AppEnv, ctx: ExecutionContext) => mcp(request, center(env), (ctx.props as { bot?: string })?.bot ?? "claude") };
 
 // The connector's address is part of every key it hands out, so there is one provider per address.
 const providers = new Map<string, OAuthProvider<AppEnv>>();

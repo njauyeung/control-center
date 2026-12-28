@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-phone or browser ──> worker.ts ──> center.ts ──> jobs.ts ──> Claude
+phone or browser ──> worker.ts ──> center.ts ──> bots/<bot>/ ──> Claude
                         ^              │  ├────> push.ts ──> phone notification
 bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents repo on GitHub
                                     SQLite
@@ -9,13 +9,15 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 
 - `worker.ts` is the only way in: sign-in, page, API and connector sign-in.
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
-- `jobs.ts` works out when jobs are due and starts them.
+- `jobs.ts` works out when jobs are due.
+- `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
+- `mcp.ts` is the one connector. Who is calling decides which tools it shows.
 - `scan.ts` is pure: files in, agents and findings out.
 - `public/` is the page. It has no framework and no build step.
 
 ## Rules that keep it cheap to maintain
 
-1. **Vendor details stay in `jobs.ts` and `bots.ts`.** When a vendor changes something, nothing else has to.
+1. **Vendor details stay in that bot's folder in `src/bots/`.** When a vendor changes something, nothing else has to.
 2. **Use official routes only.** No copied cookies or private web addresses. Those break often and can put an account at risk.
 3. **Never call a paid AI API.**
 4. **Files are the source of truth for agents.** The app reads the repo and never writes to it.
@@ -33,4 +35,4 @@ One alarm is set for the next job due. Each job's clock moves on before its run 
 
 ## Add a bot
 
-Use **Settings, Add another bot**, then have it call `save_routines` through the connector. To let jobs run on another vendor's bot, add its way of starting work next to `fire` in `jobs.ts`.
+To see its schedules only, use **Settings, Add another bot**, then have it call `save_routines` through the connector. To run jobs on it, give it a folder. See `src/bots/README.md`.

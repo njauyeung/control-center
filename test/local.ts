@@ -38,12 +38,11 @@ export async function start(tarball: Buffer, password = PASSWORD, port = 0) {
 }
 
 /** Connects the way Claude does: register, ask the owner, swap the code for a key. */
-export async function connect(url: string, password: string): Promise<string> {
+export async function connect(url: string, password: string, redirect = "https://claude.ai/api/mcp/auth_callback"): Promise<string> {
   const j = async (r: Response) => (await r.json()) as any;
   const denied = await fetch(`${url}/mcp`, { method: "POST", body: "{}" });
   const meta = await j(await fetch(denied.headers.get("www-authenticate")!.match(/resource_metadata="([^"]+)"/)![1]));
   const server = await j(await fetch(`${meta.authorization_servers[0]}/.well-known/oauth-authorization-server`));
-  const redirect = "https://claude.ai/api/mcp/auth_callback";
   const client = await j(await fetch(server.registration_endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: "Claude <b>", redirect_uris: [redirect], token_endpoint_auth_method: "none" }) }));
   const verifier = "v".repeat(50), challenge = createHash("sha256").update(verifier).digest("base64url");
   const ask = `${server.authorization_endpoint}?${new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state: "s", scope: "control-center offline_access", resource: meta.resource })}`;

@@ -1,7 +1,8 @@
 /** Everything the app remembers and does. One instance, one owner, one small database. */
 import { DurableObject } from "cloudflare:workers";
-import { type Bot, DEFAULT_BOTS, FALLBACK_BOT, KEY_PREFIX, SETUP } from "./bots.ts";
-import { checkLink, checkWhen, describe, fire, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST, UserError } from "./jobs.ts";
+import { checkLink, fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
+import { type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
+import { checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
 import { untar } from "./tar.ts";
@@ -44,7 +45,7 @@ export class Center extends DurableObject<Env> {
       create table if not exists seen(bot text primary key, at text not null);
       create table if not exists tries(who text not null, at integer not null);
     `);
-    if (!this.one("select 1 from bots")) DEFAULT_BOTS.forEach((b, i) => this.sql("insert into bots(id, name, kind, home, pos) values(?,?,'',?,?)", b.id, b.name, b.home, i));
+    if (!this.one("select 1 from bots")) BOTS.forEach((b, i) => this.sql("insert into bots(id, name, kind, home, pos) values(?,?,'',?,?)", b.id, b.name, b.home, i));
     // The first version had one Claude task for messages. It becomes the runner once its instructions are updated.
     const old = this.one("select url, key from bots where id = 'claude' and url is not null");
     if (old) {
@@ -193,7 +194,7 @@ export class Center extends DurableObject<Env> {
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
-      phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: SETUP,
+      phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
     };
   }
 
@@ -373,7 +374,7 @@ export class Center extends DurableObject<Env> {
     });
   }
   removeBot(id: string) {
-    if (DEFAULT_BOTS.some((b) => b.id === id)) return;
+    if (BOTS.some((b) => b.id === id)) return;
     for (const t of ["keys", "seen", "routines"]) this.sql(`delete from ${t} where bot = ?`, id);
     this.sql("delete from bots where id = ?", id);
   }
@@ -430,7 +431,8 @@ export class Center extends DurableObject<Env> {
   // What bots call, through MCP ----------------------------------------------------
 
   /** Remembers that a bot has reached us, so setup can tick itself off. */
-  bridged() { this.set("bridged", now()); }
+  /** Remembers when each bot last reached the connector, so a broken connection shows. */
+  connected(bot: string) { if (bot === "claude") this.set("bridged", now()); else this.saw(bot); }
   private saw(bot: string) { if (this.one("select 1 from bots where id = ?", bot)) this.sql("insert or replace into seen values(?,?)", bot, now()); }
 
   /** A runner's last step. A failure is filed as a problem, so the next run is told about it. */
