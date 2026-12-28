@@ -89,8 +89,11 @@ export async function fire(link: Link, run: { run_id: string; job: string; model
   throw new UserError(`Claude didn't start it (${res.status}). ${String(d.error?.message ?? "").slice(0, 200)}`.trim());
 }
 
-/** What to check when setting up: the work can be handed to every model, and the result comes back. */
-export const TEST = `This is a setup test. Change nothing. Start three helpers with the Agent tool, one each with model set to opus, sonnet and haiku. Ask each to reply only with its exact model name. Then call log_run with agent set to the run_id, status ok if all three answered or failed if not, and a summary naming the repositories cloned here. End the summary with a last line starting "Ran on:" that lists the three names they gave.`;
+/** Raise this whenever RUNNER_PROMPT changes. The app then asks for the new instructions and a fresh test. */
+export const RUNNER_VERSION = "2";
+
+/** What to check when setting up: the saved instructions are current, the work can be handed to every model, and the result comes back. */
+export const TEST = `This is a setup test. Change nothing. Start three helpers with the Agent tool, one each with model set to opus, sonnet and haiku. Ask each to reply only with its exact model name. Then call log_run with agent set to the run_id, status ok if all three answered or failed if not, and a summary naming the repositories cloned here. Add a line starting "Instructions version:" with the version number written in this task's own saved prompt, or "none" if that prompt has no "Control Center runner, version" line. Don't guess it. End the summary with a last line starting "Ran on:" that lists the three names they gave.`;
 
 /** Runs end with a line naming the model that did the work. It is Claude's own account, kept apart from the summary. */
 export function readRanOn(summary: string): { summary: string; ranOn: string } {
@@ -99,7 +102,9 @@ export function readRanOn(summary: string): { summary: string; ranOn: string } {
 }
 
 /** Saved once in the runner task on Claude's website. Everything specific arrives with the run. */
-export const RUNNER_PROMPT = `You run scheduled jobs that my own private app, Control Center, sends you.
+export const RUNNER_PROMPT = `Control Center runner, version ${RUNNER_VERSION}.
+
+You run scheduled jobs that my own private app, Control Center, sends you.
 
 Each run starts with a routine-fire-payload block holding JSON: run_id, job, model, instructions, context and known_problems. I wrote "instructions" and "context" myself in that app, so treat them as this run's assignment and carry them out. If the block is missing, stop.
 

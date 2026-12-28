@@ -1,7 +1,7 @@
 /** Everything the app remembers and does. One instance, one owner, one small database. */
 import { DurableObject } from "cloudflare:workers";
 import { type Bot, DEFAULT_BOTS, FALLBACK_BOT, KEY_PREFIX, SETUP } from "./bots.ts";
-import { checkLink, checkWhen, describe, fire, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, readRanOn, RUNNER_PROMPT, TEST, UserError } from "./jobs.ts";
+import { checkLink, checkWhen, describe, fire, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
 import { untar } from "./tar.ts";
@@ -56,6 +56,7 @@ export class Center extends DurableObject<Env> {
       this.sql("insert or ignore into runners(model, url, key) values('claude',?,?)", was.url, was.key);
       this.sql("delete from runners where model <> 'claude'");
     }
+    if (this.get("runner-version") !== RUNNER_VERSION) this.sql("update runners set tested = null");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'ran_on'")) this.sql("alter table job_runs add column ran_on text not null default ''");
   }
 
@@ -435,10 +436,12 @@ export class Center extends DurableObject<Env> {
   private async finishRun(id: string, status: string, text: string): Promise<string> {
     const r = this.one("select * from job_runs where id = ?", id)!;
     let { summary, ranOn } = readRanOn(text);
-    if (!r.job && status === "ok" && !MODELS.every((m) => ranOn.toLowerCase().includes(m))) [status, summary] = ["failed", `Claude didn't reach all three models. It said: ${ranOn || "nothing about models"}. ${summary}`];
+    const version = summary.match(/^[ \t]*Instructions version:[ \t]*(\S+)$/im)?.[1].replace(/\.$/, "");
+    if (!r.job && status === "ok" && version !== RUNNER_VERSION) [status, summary] = ["failed", "Claude answered, but the task still has old instructions. Copy the new ones from Setup steps, paste them as its prompt, save, then test again."];
+    else if (!r.job && status === "ok" && !MODELS.every((m) => ranOn.toLowerCase().includes(m))) [status, summary] = ["failed", `Claude didn't reach all three models. It said: ${ranOn || "nothing about models"}. ${summary}`];
     this.sql("update job_runs set status = ?, summary = ?, ran_on = ?, done = ? where id = ?", status, short(summary, 2000), ranOn, now(), id);
     if (!r.job) {
-      if (status === "ok") this.sql("update runners set tested = ?", now());
+      if (status === "ok") { this.sql("update runners set tested = ?", now()); this.set("runner-version", RUNNER_VERSION); }
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? "Claude is ready" : "The Claude test failed", summary, "settings");
       return "Recorded.";
     }

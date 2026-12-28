@@ -52,8 +52,10 @@ test("Claude connects, and must reach every model before use", async () => {
   assert.equal((await app.call("runner", { url: "https://api.anthropic.com/v1/claude_code/routines/trig_o/fire", key: "sk-ant-oat01-one" })).status, 200);
   const test = async (summary: string) => { await app.call("runner-test", {}); await tool("log_run", { agent: lastRun().run_id, status: "ok", summary }); return (await state()).runner.tested; };
   assert.equal(await test("my-agents"), "");
-  assert.equal(await test("my-agents\nRan on: Sonnet 5.6"), "");
-  assert.ok(await test("my-agents\nRan on: Opus 5.6, Sonnet 5.6, Haiku 5.5"));
+  assert.equal(await test("my-agents\nInstructions version: 2\nRan on: Sonnet 5.6"), "");
+  assert.equal(await test("my-agents\nInstructions version: none\nRan on: Opus 5.6, Sonnet 5.6, Haiku 5.5"), "");
+  assert.match((await state()).jobRuns[0].summary, /old instructions/);
+  assert.ok(await test("my-agents\nInstructions version: 2\nRan on: Opus 5.6, Sonnet 5.6, Haiku 5.5"));
   assert.ok(app.sent.some((x) => x.url.includes("push.apple")));
 });
 
