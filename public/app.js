@@ -93,6 +93,7 @@ function long(text, max = 700) {
 const out = (u, t, c) => (web(u) ? el("a", { href: u, target: "_blank", rel: "noreferrer", class: c }, t) : t);
 /** What an item is about: the person, their post, the role. */
 function about(i) {
+  if (!i.about) return el("p", { class: "m s" }, "Tap Refresh on Overview to load the details.");
   const a = i.about, p = a.post, x = a.profile.includes("//x.com/"), site = x ? "X" : "LinkedIn", missing = () => el("p", { class: "m s" }, "This post has an image that isn’t saved here. Open the post to see it.");
   const who = a.person && el("div", {}, el("p", { style: "font-weight:600" }, out(a.profile, a.person)), el("p", { class: "m s" }, [p?.handle && `@${p.handle}`, a.role, a.company, p?.date].filter(Boolean).join(" · ")));
   const post = p && el("div", { class: "post" }, who, long(p.text),
@@ -203,7 +204,7 @@ const V = {
       hit = S.queue.filter((i) => (q.rag === "hidden" ? i.hidden : !i.hidden && (!q.rag || i.rag === q.rag)) && (!q.agent || i.agent === q.agent) && (!t || (i.title + i.reason + i.action + i.agent).toLowerCase().includes(t)));
       box.replaceChildren(el("p", { class: "m s", style: "margin:16px 0 8px" }, n(hit.length, "item")), ...hit.map((i, at) => lazy(`item-${i.agent}-${i.id}`,
         [el("h3", {}, dot(i.rag), `${at + 1}. ${i.title}`), el("p", { class: "m s" }, [i.agent, i.added && `added ${i.added.slice(0, 10)}`, i.reason].filter(Boolean).join(" · "))],
-        () => el("div", { class: "in" }, i.check && el("p", { class: "s" }, dot("amber"), i.check), about(i), reply(i), el("div", { class: "bar" }, web(i.link) && i.link !== i.about.url && link(i.link, "Open review page"), i.draft && el("button", { class: "btn", type: "button", onclick: act((e) => navigator.clipboard.writeText(box.querySelector(`#t-${CSS.escape(i.id)}`)?.value ?? i.draft), "Copied") }, "Copy text"),
+        () => el("div", { class: "in" }, i.check && el("p", { class: "s" }, dot("amber"), i.check), about(i), reply(i), el("div", { class: "bar" }, web(i.link) && i.link !== i.about?.url && link(i.link, "Open review page"), i.draft && el("button", { class: "btn", type: "button", onclick: act((e) => navigator.clipboard.writeText(box.querySelector(`#t-${CSS.escape(i.id)}`)?.value ?? i.draft), "Copied") }, "Copy text"),
           el("button", { class: "btn", onclick: act(async () => { await api("hide", { agent: i.agent, id: i.id, on: !i.hidden }); i.hidden = !i.hidden; draw(); }) }, i.hidden ? "Show again" : "Hide here"))))));
     };
     const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
