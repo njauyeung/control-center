@@ -12,9 +12,10 @@ export type Item = {
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
   person: string; role: string; company: string; profile: string; url: string;
-  post?: { text: string; date: string; handle: string; counts: string; media: boolean; video: boolean };
+  post?: { text: string; date: string; handle: string; stats: Partial<Record<"likes" | "reactions" | "replies" | "comments", number>> };
   recent: { date: string; kind: string; text: string; url: string }[];
   facts: [string, string][]; folder: string;
+  /** GTM, VC, Startup… */ kind: string; /** "new" or "follow-up", for an email. */ thread: string;
 };
 export type Scan = { agents: Agent[]; queue: Item[] };
 
@@ -86,14 +87,15 @@ export function fromPrompt(name: string, bot: string, runs: string, prompt: stri
 
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const LINKEDIN = /^https:\/\/([a-z]+\.)?linkedin\.com\/in\//;
+const KIND: Record<string, string> = { gtm: "GTM", vc: "VC", startup: "Startup", finance: "Finance" };
 function about(d: Record<string, unknown>): About {
-  const x = (d.details && typeof d.details === "object" ? d.details : {}) as Record<string, any>, media = x.media && typeof x.media === "object" ? x.media : null, handle = str(x.handle).replace(/^@/, "");
-  const counts = [["likes", "like"], ["reactions", "reaction"], ["replies", "reply", "replies"], ["comments", "comment"]].filter(([k]) => typeof x[k] === "number").map(([k, one, many]) => `${x[k].toLocaleString("en")} ${x[k] === 1 ? one : (many ?? `${one}s`)}`).join(" · ");
-  const facts = ([["Type", x.type], ["Stage", x.stage], ["Location", x.location], ["Resume", x.resume], ["Found on", x.source_site], ["About", x.description], ["Notes", x.notes]] as const).flatMap(([k, v]) => (str(v) ? [[k, str(v)] as [string, string]] : []));
+  const x = (d.details && typeof d.details === "object" ? d.details : {}) as Record<string, any>, handle = str(x.handle).replace(/^@/, "");
+  const stats = Object.fromEntries(["likes", "reactions", "replies", "comments"].filter((k) => typeof x[k] === "number").map((k) => [k, x[k]]));
+  const facts = ([["Stage", x.stage], ["Location", x.location], ["Resume", x.resume], ["Found on", x.source_site], ["About", x.description], ["Notes", x.notes]] as const).flatMap(([k, v]) => (str(v) ? [[k, str(v)] as [string, string]] : []));
   return {
-    person: str(d.person), role: str(d.role), company: str(d.company), url: str(d.link), folder: str(x.application_folder_link), facts,
-    profile: str(x.profile_url) || (handle ? `https://x.com/${handle}` : LINKEDIN.test(str(d.link)) ? str(d.link) : ""),
-    ...(str(x.text) && { post: { text: str(x.text), date: str(x.date_display) || str(x.date_et), handle, counts, media: !!media, video: /video/.test(str(media?.kind)) } }),
+    person: str(d.person), role: str(d.role), company: str(d.company), url: str(d.link), folder: str(x.application_folder_link), facts, kind: KIND[str(x.cat)] ?? str(x.type), thread: str(x.kind),
+    profile: str(x.profile_url) || (handle ? `https://x.com/${handle}` : LINKEDIN.test(str(d.link)) ? str(d.link) : str(x.account) && str(d.link).startsWith("https://www.instagram.com/") ? `https://www.instagram.com/${encodeURIComponent(str(x.account))}/` : ""),
+    ...(str(x.text) && { post: { text: str(x.text), date: str(x.date_display) || str(x.date_et), handle, stats } }),
     recent: (Array.isArray(x.recent_posts) ? x.recent_posts : []).filter(Array.isArray).slice(0, 3).map((r: unknown[]) => ({ date: str(r[0]), kind: str(r[1]), text: str(r[2]), url: str(r[3]) })),
   };
 }

@@ -29,6 +29,8 @@ const hex = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const MINUTE = 60_000;
+/** Marks a run that fixes a problem, followed by which one. */
+const FIX = "fix:";
 
 export class Center extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -261,9 +263,9 @@ export class Center extends DurableObject<Env> {
   }
 
   state() {
-    const s = this.snapshot(), hidden = new Set(this.sql("select agent, item from hidden").map((h) => `${h.agent}/${h.item}`)), jobs = this.jobs();
+    const s = this.snapshot(), jobs = this.jobs(), found = this.findings(s);
     return {
-      agents: [...s.agents, ...this.claudeOwn(s, jobs)], queue: this.answered(s).map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: this.findings(s),
+      agents: [...s.agents, ...this.claudeOwn(s, jobs)], queue: this.answered(s), pending: this.pending(s), trouble: this.trouble(found), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: found,
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
@@ -502,6 +504,13 @@ export class Center extends DurableObject<Env> {
       return [{ ...i, bot, can, words: WORDS[i.agent] ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
     });
   }
+  /** What the owner has answered and a bot hasn't finished yet, newest first. */
+  private pending(s: Scan) {
+    return this.sql("select id, bot, agent, item, title, action, status, at from decisions where item <> '' and status in ('queued', 'started') order by at desc").map((d) => {
+      const i = s.queue.find((x) => x.agent === d.agent && x.id === d.item), w = WORDS[d.agent] ?? PLAIN;
+      return { ...d, title: i?.about?.person || d.title, said: { approve: w.approve, manual: w.manual, skip: w.skip, revise: "Asked for changes" }[d.action as "approve"] };
+    });
+  }
   async decide(d: Row): Promise<Result<null>> {
     return this.wrap(async () => {
       const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i?.bot || s.agents.find((a) => a.name === d.agent)?.bot, action = String(d.action), note = String(d.note ?? "").trim();
@@ -536,7 +545,8 @@ export class Center extends DurableObject<Env> {
       return null;
     });
   }
-  undecide(id: string) { this.sql("delete from decisions where id = ? and status = 'queued'", id); }
+  /** Takes an answer back while it is waiting, or once a bot has had it for three hours without reporting. */
+  undecide(id: string) { this.sql("delete from decisions where id = ? and (status = 'queued' or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
   /** A test can be asked for before the channel listens. It is handed over as soon as it does. */
   async testChannel(name: string): Promise<Result<null>> {
     return this.wrap(() => {
@@ -667,10 +677,6 @@ export class Center extends DurableObject<Env> {
     });
   }
 
-  hide(agent: string, item: string, on: boolean) {
-    this.sql(on ? "insert or ignore into hidden values(?,?)" : "delete from hidden where agent = ? and item = ?", agent, item);
-  }
-
   // Settings -------------------------------------------------------------------
 
   async addBot(name: string, home: string): Promise<Result<null>> {
@@ -767,6 +773,12 @@ export class Center extends DurableObject<Env> {
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${who} is ready` : `The ${who} test failed`, summary, "settings");
       return "Recorded.";
     }
+    if (r.job.startsWith(FIX)) {
+      const id = Number(r.job.slice(FIX.length));
+      if (status === "ok" && id) await this.fixBreak(id, summary || "Claude fixed it.");
+      await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? "Claude fixed a problem" : status === "waiting" ? "Claude needs you to fix a problem" : "Claude couldn't fix a problem", summary, "overview");
+      return "Recorded.";
+    }
     if (status === "failed" && !this.breaks().some((b) => b.agent === r.name && b.state !== "fix holding")) await this.addBreak(summary || "The run failed.", r.name);
     await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${r.name} finished` : status === "waiting" ? `${r.name} needs you` : `${r.name} failed`, summary, status === "failed" ? "overview" : "schedules");
     return "Recorded.";
@@ -802,7 +814,28 @@ export class Center extends DurableObject<Env> {
       return null;
     });
   }
-  reopenBreak(id: number) { this.sql("update breaks set came_back = ? where id = ? and fixed is not null", now(), id); }
+  /** Everything that needs fixing: recorded problems first, then what the app noticed itself. */
+  private trouble(found: Finding[]) {
+    const open = this.breaks().filter((b) => b.state !== "fix holding").map((b) => ({ key: String(b.id), recorded: true, agent: b.agent as string, title: b.agent ? `${b.agent}: ${b.what}` : (b.what as string), detail: b.came_back ? "The fix didn't hold." : "", at: (b.came_back ?? b.opened) as string }));
+    const titles = new Set(open.map((b) => b.title));
+    return [...open, ...found.filter((f) => f.level === "fix" && !titles.has(f.title)).map((f) => ({ key: f.title, recorded: false, agent: "", title: f.title, detail: f.detail, at: "" }))];
+  }
+  /** Sends one problem to Claude, with the owner's note. If Claude reports it fixed, a recorded problem closes itself. */
+  async repair(key: string, note: string): Promise<Result<null>> {
+    return this.wrap(async () => {
+      const t = this.trouble(this.findings(this.snapshot())).find((x) => x.key === key);
+      if (!t) throw new UserError("That problem is gone. Refresh the page.");
+      this.ready("claude");
+      const job = FIX + key;
+      if (this.one("select 1 from job_runs where job = ? and status = 'started'", job)) throw new UserError("Claude is already working on that one.");
+      const j = this.jobs().find((x) => x.name === t.agent), routine = this.routines().find((r) => r.name === t.agent);
+      const instructions = [`Something broke in my setup, and I want you to fix it: ${t.title}`, t.detail, note.trim() && `What I want done: ${note.trim().slice(0, 4000)}`,
+        `Find the cause, then fix it. If the fix is in a repository cloned here, commit and push it to main. Change only what this problem needs. Don't send messages, delete data, or turn a schedule on or off, and don't run the broken job itself unless I asked for that above.`,
+        `Report status ok only if it is fixed, with one line saying what fixed it. Report waiting if you need something from me, and say what. Report failed if you couldn't fix it, and say why.`].filter(Boolean).join("\n\n");
+      await this.start({ id: job, name: short(`Fix: ${t.title}`, 80), bot: "claude", model: "opus", on: false, origin: "", when: checkWhen({}), instructions, context: j?.instructions || routine?.prompt ? `The broken job's own instructions, for reference only:\n${j?.instructions ?? routine?.prompt}` : "" }, "you");
+      return null;
+    });
+  }
 
   /** `partial` is a few changed schedules, not the whole list, so the others stay. */
   async saveRoutines(list: Row[], owner = "", partial = false): Promise<string> {

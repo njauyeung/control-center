@@ -106,11 +106,12 @@ test("signs notifications correctly and only sends to real services", async () =
 
 test("an item carries the post, person and recent activity it is about", () => {
   const read = (d: object) => readQueues(new Map([["queues/a/1.json", JSON.stringify({ id: "1", title: "T", ...d })]])).items[0].about;
-  const li = read({ person: "Ann", link: "https://www.linkedin.com/posts/ann_1", details: { profile_url: "https://www.linkedin.com/in/ann", text: "Hello", date_display: "Jan 2", reactions: 1, comments: 1200, media: { kind: "video_thumbnail" } } });
-  assert.deepEqual([li.profile, li.post?.counts, li.post?.media, li.post?.video], ["https://www.linkedin.com/in/ann", "1 reaction · 1,200 comments", true, true]);
+  const li = read({ person: "Ann", link: "https://www.linkedin.com/posts/ann_1", details: { cat: "gtm", profile_url: "https://www.linkedin.com/in/ann", text: "Hello", date_display: "Jan 2", reactions: 1, comments: 1200, media: { kind: "video_thumbnail" } } });
+  assert.deepEqual([li.profile, li.post?.stats, li.kind], ["https://www.linkedin.com/in/ann", { reactions: 1, comments: 1200 }, "GTM"]);
+  assert.equal(read({ link: "https://www.instagram.com/reel/1/", details: { account: "ann.films" } }).profile, "https://www.instagram.com/ann.films/");
   assert.equal(read({ details: { handle: "@ann", text: "Hi", media: { asset: "asset:x.jpg" } } }).profile, "https://x.com/ann");
   const c = read({ link: "https://www.linkedin.com/in/bo", details: { type: "GTM", recent_posts: [["Dec 1", "Post", "One", "https://l.test/1"], ["", "", "", ""], ["", "", "", ""], ["Old", "", "", ""]] } });
-  assert.deepEqual([c.profile, c.recent.length, c.recent[0].kind, c.facts], ["https://www.linkedin.com/in/bo", 3, "Post", [["Type", "GTM"]]]);
+  assert.deepEqual([c.profile, c.recent.length, c.recent[0].kind, c.facts], ["https://www.linkedin.com/in/bo", 3, "Post", []]);
 });
 
 test("a task with no folder is described from its prompt", () => {

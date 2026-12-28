@@ -2,11 +2,10 @@
 
 One private web app for every AI bot you run. See what they are doing, switch scheduled jobs on and off, and choose which model runs each one, on the plans you already pay for.
 
-- **Overview:** what is broken, what is running, and what runs next
+- **Overview:** how much is waiting, what is broken, and the latest runs. Open a problem to send it to Claude with a note
 - **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
-- **Queue:** everything waiting for you, most urgent first. Approve, edit, skip or ask for changes, and the bot that made it gets your answer
+- **Queue:** everything waiting for you, as cards you can edit, approve or delete. Answers move to Pending until the bot that made the item reports back
 - **Agents and memory:** every file, app and repo each agent reads
-- **Health:** what to fix, where tokens are wasted, and past problems, which are sent along with each job's next run
 
 It runs on Cloudflare and fits the free plan for one person.
 

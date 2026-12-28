@@ -137,6 +137,25 @@ test("each run names its model, and past problems go with it", async () => {
   assert.deepEqual(r.known_problems, [{ what: "No prices", state: "fix holding", fix: "Use the backup source" }]);
 });
 
+test("a problem goes to Claude with a note, and closes when Claude fixes it", async () => {
+  const id = (await state()).jobs[0].id;
+  await app.call("job-run", { id });
+  await tool("log_run", { agent: lastRun().run_id, status: "failed", summary: "Page moved" });
+  const t = (await state()).trouble.find((x: any) => /Page moved/.test(x.title));
+  assert.match((await app.call("repair", { key: "nope" })).body.error, /gone/);
+  await app.call("repair", { key: t.key, note: "Use the new page" });
+  const r = lastRun();
+  assert.deepEqual([r.model, /Page moved/.test(r.instructions), /Use the new page/.test(r.instructions), /Build it\./.test(r.context)], ["opus", true, true, true]);
+  assert.match((await app.call("repair", { key: t.key })).body.error, /already working/);
+  await tool("log_run", { agent: r.run_id, status: "waiting", summary: "Which page?" });
+  assert.ok((await state()).trouble.some((x: any) => x.key === t.key));
+  await app.call("repair", { key: t.key });
+  await tool("log_run", { agent: lastRun().run_id, status: "ok", summary: "Pointed it at the new page" });
+  const s = await state();
+  assert.ok(!s.trouble.some((x: any) => x.key === t.key));
+  assert.equal(s.breaks.find((b: any) => String(b.id) === t.key).fix, "Pointed it at the new page");
+});
+
 test("bots report routines, runs and problems", async () => {
   await bot.callTool({ name: "save_routines", arguments: { routines: [{ id: "1", name: "Sweep", bot: "duet", enabled: true, cron_expression: "0 9 * * *", last_status: "ROUTINE_RUN_STATUS_FAILED", apps: ["Google_Drive"] }] } });
   await bot.callTool({ name: "log_run", arguments: { agent: "jobs", status: "failed", summary: "No page" } });
@@ -251,8 +270,11 @@ test("Muse collects a decision for an item that names it, once", async () => {
   const item = (await state()).queue.find((i: any) => i.id === "4");
   assert.deepEqual([item.bot, item.can], ["muse", true]);
   assert.equal((await app.call("decide", { agent: "muse-test", id: "4", action: "approve", text: "Edited words, exactly." })).status, 200);
+  const pending = async () => (await state()).pending.map((d: any) => [d.item, d.said, d.status]);
+  assert.deepEqual(await pending(), [["4", "Approved", "queued"]]);
   assert.deepEqual((await work("duet")).decisions ?? [], []);
   const got = await work("muse");
+  assert.deepEqual(await pending(), [["4", "Approved", "started"]]);
   assert.deepEqual(got.decisions.map((d: any) => [d.agent, d.item, d.decision, d.text, d.shown]), [["muse-test", "4", "approve", "Edited words, exactly.", "Original words."]]);
   assert.deepEqual((await work("muse")).decisions ?? [], []);
   await tool("log_run", { agent: got.decisions[0].id, status: "ok", summary: "Saved the note, removed the item" });

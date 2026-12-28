@@ -1,19 +1,21 @@
-/** What the answer buttons say for each agent's items, and what pressing them does. */
+/** What the answer buttons do for each agent's items. */
 export type Words = {
-  approve: string; means: string; skip: string;
-  /** Asked before approving or skipping, when it can't be undone. */ sure?: string; skipSure?: string;
+  /** How you approve: tick it, copy the text, or press send. */ how: "check" | "copy" | "send";
+  /** One line above the cards. */ means: string;
+  /** What Pending says after each answer. */ approve: string; skip: string;
+  /** Asked first, when it can't be undone. */ sure?: string; skipSure?: string;
   /** A third answer, for items the owner can finish without a bot. */ manual?: string;
 };
 export const WORDS: Record<string, Words> = {
-  "contact-pipeline": { approve: "Approve", means: "Adds this person to Attio, with their notes.", skip: "Skip" },
-  "email-outreach": { approve: "Approve to send", means: "Duet sends exactly this email from your inbox. It may ask you for one more yes first.", skip: "Delete", sure: "Approve this email exactly as written? Duet sends it, and may ask you once more first." },
-  "linkedin-outreach": { approve: "I sent this", means: "Logs it as sent, with the wording here. You send it on LinkedIn yourself.", skip: "Drop" },
-  "linkedin-comments": { approve: "Approve and log", means: "Saves your wording next to the first draft in my-voice. It doesn’t post, so copy it and post it on LinkedIn yourself.", skip: "Delete" },
-  "x-comments": { approve: "Approve and log", means: "Saves your wording next to the first draft in my-voice. It doesn’t post, so copy it and post it on X yourself.", skip: "Delete" },
+  "contact-pipeline": { how: "check", approve: "Approved", skip: "Deleted", means: "The check mark adds the person to Attio." },
+  "email-outreach": { how: "send", approve: "Approved to send", skip: "Deleted", means: "The arrow sends the email exactly as written.", sure: "Send this email exactly as written? Duet may ask you once more first." },
+  "linkedin-outreach": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a message approves it and logs it as sent. Paste it on LinkedIn yourself." },
+  "linkedin-comments": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a comment approves it and saves your wording. Paste it on LinkedIn yourself." },
+  "x-comments": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a reply approves it and saves your wording. Paste it on X yourself." },
   jobs: {
-    approve: "Apply for me", manual: "I applied myself", skip: "Delete",
-    means: "Apply for me prepares the application and submits it if it can. If the form needs you, it stops and tells you what is left.",
-    sure: "Apply to this role for you? It uses your saved resume and answers.", skipSure: "Delete this role? It leaves your tracker, its documents folder is deleted, and it won’t be suggested again.",
+    how: "check", approve: "Apply for me", manual: "Applied myself", skip: "Deleted",
+    means: "The check mark applies for you, the pencil means you applied yourself, and the X deletes it.",
+    sure: "Apply to this role for you? It uses your saved resume and answers, and stops if the form needs you.", skipSure: "Delete this role? It leaves your tracker, its documents folder is deleted, and it won’t be suggested again.",
   },
 };
-export const PLAIN: Words = { approve: "Approve", means: "Carries on with this item.", skip: "Skip" };
+export const PLAIN: Words = { how: "check", approve: "Approved", skip: "Deleted", means: "" };

@@ -55,7 +55,6 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "change": return out(await c.changeRoutine(s("id"), s("action"), s("detail")));
     case "change-cancel": await c.cancelChange(s("id")); return json({ ok: true });
     case "restore": return out(await c.restore(d));
-    case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
     case "key": return out(await c.makeKey(s("id")));
     case "key-drop": await c.dropKey(s("id")); return json({ ok: true });
     case "bot-add": return out(await c.addBot(s("name"), s("home")));
@@ -63,9 +62,8 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
     case "phone-remove": await c.removePhone(s("endpoint")); return json({ ok: true });
     case "alert": await c.setAlert(s("kind"), d.on === true); return json({ ok: true });
-    case "break": return out(await c.addBreak(s("what"), s("agent")));
+    case "repair": return out(await c.repair(s("key"), s("note")));
     case "fix": return out(await c.fixBreak(Number(d.id), s("fix")));
-    case "reopen": await c.reopenBreak(Number(d.id)); return json({ ok: true });
   }
   return json({ error: "Not found." }, 404);
 }
