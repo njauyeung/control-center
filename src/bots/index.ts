@@ -13,8 +13,9 @@ export const FALLBACK_BOT = duet.id;
 /** Starts every key made in Settings, so the connector can tell it from a sign-in. */
 export const KEY_PREFIX = "cck_";
 /** What a bot added in Settings gets, since it has no folder. */
-const BASIC: ToolName[] = ["log_run", "report_problem", "save_routines", "list_agents", "get_agent", "get_health"];
+const BASIC: ToolName[] = ["get_work", "log_run", "report_problem", "save_routines", "list_agents", "get_agent", "get_health"];
 
-export const toolsFor = (bot: string): ToolName[] => BOTS.find((b) => b.id === bot)?.tools ?? BASIC;
+export const adapter = (id: string): Adapter | undefined => BOTS.find((b) => b.id === id);
+export const toolsFor = (bot: string): ToolName[] => adapter(bot)?.tools ?? BASIC;
 /** Duet uses Claude's sign-in, so both arrive as Claude. An address nobody claims does too, as it did before bots were told apart. */
 export const botFrom = (host: string): string => BOTS.find((b) => b.signsInFrom.some((h) => host === h || host.endsWith(`.${h}`)))?.id ?? claude.id;

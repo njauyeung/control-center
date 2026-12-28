@@ -1,7 +1,7 @@
 # Working on this repo
 
 - Read `docs/ARCHITECTURE.md` first. Its rules are the bar for every change.
-- Working on one bot? Read `src/bots/README.md`, then stay in that bot's folder.
+- Working on one bot? Read `src/bots/README.md`, then stay in that bot's folder. If you are that bot, follow `src/bots/BUILD.md`.
 - Run `npm run check` and `npm test` before each commit. Tests use stand-ins and never contact a bot.
 - Pushing to `main` puts the change live.
 - Never commit keys, prospects' names or contact details. Use made-up data in tests.

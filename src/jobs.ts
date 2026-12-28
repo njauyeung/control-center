@@ -10,8 +10,12 @@ export const MODELS = ["opus", "sonnet", "haiku"] as const;
 export type Model = (typeof MODELS)[number];
 /** days: 0 is Sunday. monthday above 0 wins over days. No days and no monthday means "only when I run it". */
 export type When = { days: number[]; monthday: number; time: string; tz: string };
-export type Job = { id: string; name: string; model: Model; when: When; on: boolean; instructions: string; context: string; origin: string };
+/** model only matters when bot is claude. */
+export type Job = { id: string; name: string; bot: string; model: Model; when: When; on: boolean; instructions: string; context: string; origin: string };
 export type Link = { url: string; key: string };
+/** One thing the owner wants done to a schedule the bot keeps itself. */
+export const ACTIONS = ["pause", "resume", "run", "adjust"] as const;
+export type Action = (typeof ACTIONS)[number];
 export type Problem = { what: string; state: string; fix?: string };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

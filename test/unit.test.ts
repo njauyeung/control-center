@@ -48,6 +48,11 @@ test("every bot has a folder, a guide and only the tools it needs", () => {
   assert.deepEqual(BOTS.filter((b) => b.tools.includes("save_job")).map((b) => b.id), ["claude"]);
   assert.deepEqual(["claude.ai", "www.cursor.com", "evilcursor.com", "localhost"].map(botFrom), ["claude", "grok-bot", "claude", "claude"]);
   assert.ok(!toolsFor("made-up").includes("save_job"));
+  // A bot that is started here must say how. One that collects work must be able to, and be told to.
+  for (const b of BOTS.filter((b) => b.id !== "claude")) {
+    assert.ok(b.tools.includes("get_work") && b.setup.work.includes(`get_work`) && b.setup.work.includes(`"${b.id}"`), b.id);
+    assert.equal(!!b.connect?.wake, b.starts === "now", b.id);
+  }
 });
 
 const link = "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire";
@@ -76,6 +81,13 @@ test("works out when a job is next due, across clock changes", () => {
   assert.equal(describe(fromCron("CRON_TZ=America/Toronto 47 6 * * 2-6")), "Tue-Sat 6:47 AM Toronto");
   assert.throws(() => fromCron("*/5 * * * *"), UserError);
   assert.throws(() => checkWhen({ days: [1], time: "25:00" }), UserError);
+});
+
+test("waking a bot says plainly when it fails, and never leaks the key", async () => {
+  for (const b of BOTS.filter((b) => b.connect?.wake)) for (const status of [401, 429, 500]) {
+    const send = (async () => new Response("", { status })) as unknown as typeof fetch;
+    await assert.rejects(b.connect!.wake!({ url: "https://x.test", key: "topsecret" }, send), (e: Error) => e instanceof UserError && !e.message.includes("topsecret"));
+  }
 });
 
 test("signs notifications correctly and only sends to real services", async () => {

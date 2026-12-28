@@ -1,10 +1,18 @@
 /** What every bot's folder has to provide. Read README.md next to this file before changing it. */
+import type { Link } from "../jobs.ts";
 import type { ToolName } from "../tools.ts";
 
 export type Bot = { id: string; name: string; home: string };
 export type Adapter = Bot & {
   /** How work reaches it: "now" when this app can start it, "check-in" when it has to come and ask. */
   starts: "now" | "check-in";
+  /**
+   * How this app reaches a bot that starts "now". `check` turns what the owner pasted into a link, or throws a
+   * UserError that says what is wrong. `wake` tells the bot to call get_work. It carries no instructions, so the work
+   * arrives the same way for every bot. It throws a UserError when the bot could not be woken.
+   * Claude has no `wake`: its task is sent the job itself.
+   */
+  connect?: { urlLabel: string; keyLabel: string; check(url: string, key: string): Link; wake?(link: Link, send?: typeof fetch): Promise<void> };
   /** The tools it sees on the one shared connector. Leave out anything it doesn't need. */
   tools: ToolName[];
   /** Web addresses its sign-in returns to, so the connector knows who is calling. Empty when it uses a key or shares a sign-in. */

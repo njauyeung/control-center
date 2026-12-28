@@ -47,10 +47,10 @@ test("Claude connects, and must reach every model before use", async () => {
   assert.ok(key);
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
-  assert.equal((await bot.listTools()).tools.length, 7);
+  assert.equal((await bot.listTools()).tools.length, 8);
   await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
   assert.equal((await app.call("runner", { url: "https://api.anthropic.com/v1/claude_code/routines/trig_o/fire", key: "sk-ant-oat01-one" })).status, 200);
-  const test = async (summary: string) => { await app.call("runner-test", {}); await tool("log_run", { agent: lastRun().run_id, status: "ok", summary }); return (await state()).runner.tested; };
+  const test = async (summary: string) => { await app.call("runner-test", {}); await tool("log_run", { agent: lastRun().run_id, status: "ok", summary }); return (await state()).bots[0].tested; };
   assert.equal(await test("my-agents"), "");
   assert.equal(await test("my-agents\nInstructions version: 2\nRan on: Sonnet 5.6"), "");
   assert.equal(await test("my-agents\nInstructions version: none\nRan on: Opus 5.6, Sonnet 5.6, Haiku 5.5"), "");
@@ -99,6 +99,67 @@ test("bots report routines, runs and problems", async () => {
   assert.deepEqual([s.routines[0].schedule, s.routines[0].lastStatus, s.runs[0].status, s.breaks[0].state], ["Daily 9:00 AM UTC", "failed", "failed", "open"]);
   await app.call("fix", { id: s.breaks[0].id, fix: "Restarted" });
   assert.equal((await app.call("state")).body.breaks[0].state, "fix holding");
+});
+
+const work = async (name: string, reporter = "") => JSON.parse(await tool("get_work", { bot: name, reporter }));
+
+test("a bot that checks in is tested, then collects each run once", async () => {
+  const id = (await app.call("job-save", { name: "Brief", model: "opus", instructions: "Write it.", when: { days: [1], monthday: 0, time: "08:00", tz: "America/Toronto" } })).body.id;
+  assert.equal((await app.call("job-save", { id, bot: "nobody" })).status, 400);
+  await app.call("job-save", { id, bot: "duet" });
+  assert.match((await app.call("job-turn", { id, on: true })).body.error, /Test Duet|Set up Duet/);
+  assert.deepEqual(await work("duet"), { jobs: [], changes: [] });
+  await app.call("runner-test", { bot: "duet" });
+  const [t] = (await work("duet")).jobs;
+  assert.match(t.instructions, /me\/agents/);
+  await tool("log_run", { agent: t.id, status: "ok", summary: "my-agents. Attio" });
+  assert.equal((await app.call("job-turn", { id, on: true })).status, 200);
+
+  const fires = app.sent.length;
+  await app.call("job-run", { id });
+  assert.match((await app.call("job-run", { id })).body.error, /already waiting/);
+  assert.equal(app.sent.length, fires);
+  assert.match((await work("claude")).error, /directly/);
+  assert.deepEqual((await work("muse")).jobs, []);
+  const got = await work("duet");
+  assert.deepEqual([got.jobs.length, got.jobs[0].instructions, /log_run/.test(got.how)], [1, "Write it.", true]);
+  assert.deepEqual((await work("duet")).jobs, []);
+  await tool("log_run", { agent: got.jobs[0].id, status: "ok", summary: "Written" });
+
+  // Pausing, or moving the job to another bot, takes back a run nobody has collected.
+  await app.call("job-run", { id });
+  await app.call("job-turn", { id, on: false });
+  assert.deepEqual((await work("duet")).jobs, []);
+  await app.call("job-run", { id });
+  await app.call("job-save", { id, bot: "claude" });
+  assert.deepEqual((await work("duet")).jobs, []);
+});
+
+test("a schedule a bot keeps itself can be paused and adjusted from here", async () => {
+  await tool("save_routines", { routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true }, { id: "trig_c", name: "Mine", bot: "claude", enabled: true }] });
+  assert.match((await app.call("change", { id: "trig_c", action: "pause" })).body.error, /Move it/);
+  assert.equal((await app.call("change", { id: "trig_d", action: "delete" })).status, 400);
+  await app.call("change", { id: "trig_d", action: "adjust", detail: "Run at 8" });
+  await app.call("change", { id: "trig_d", action: "pause" });
+  const { changes } = await work("duet");
+  assert.deepEqual(changes.map((c: any) => [c.routine_id, c.action]), [["trig_d", "pause"]]);
+  await tool("log_run", { agent: changes[0].id, status: "ok", summary: "Paused it" });
+  const s = await state();
+  assert.deepEqual([s.routines.find((r: any) => r.id === "trig_d").enabled, s.changes[0].status, s.changes[0].note], [false, "ok", "Paused it"]);
+});
+
+test("Grok Bot is woken, and only gets changes for its own schedules", async () => {
+  assert.equal((await app.call("runner", { bot: "grok-bot", url: "https://evil.test/x", key: "k" })).status, 400);
+  await app.call("runner", { bot: "grok-bot", url: "https://api2.cursor.sh/automations/webhook/abc", key: "crsr_secret" });
+  await app.call("runner-test", { bot: "grok-bot" });
+  const woke = app.sent.findLast((x) => x.url.includes("cursor.sh"))!;
+  assert.equal(woke.headers.authorization, "Bearer crsr_secret");
+  await tool("log_run", { agent: (await work("grok-bot", "Events")).jobs[0].id, status: "ok", summary: "Yes" });
+  await tool("save_routines", { reporter: "Events", routines: [{ name: "Luma", bot: "grok-bot", enabled: true }] });
+  await app.call("change", { id: "grok-bot:Events:Luma", action: "run" });
+  assert.deepEqual((await work("grok-bot", "LinkedIn")).changes, []);
+  assert.deepEqual((await work("grok-bot", "Events")).changes.map((c: any) => [c.routine, c.action]), [["Luma", "run"]]);
+  assert.ok(!JSON.stringify(await state()).includes("crsr_secret"));
 });
 
 test("a Claude task moves here with its whole prompt, once", async () => {

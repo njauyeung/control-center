@@ -3,7 +3,7 @@
 One private web app for every AI bot you run. See what they are doing, switch scheduled jobs on and off, and choose which model runs each one, on the plans you already pay for.
 
 - **Overview:** what is broken, what is running, and what runs next
-- **Schedules:** pause, run, edit or change the model of a Claude job. Other bots' schedules show here too
+- **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
 - **Queue:** everything waiting for you, most urgent first
 - **Agents and memory:** every file, app and repo each agent reads
 - **Health:** what to fix, where tokens are wasted, and past problems, which are sent along with each job's next run

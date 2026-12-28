@@ -1,8 +1,9 @@
 /** Everything the app remembers and does. One instance, one owner, one small database. */
 import { DurableObject } from "cloudflare:workers";
-import { checkLink, fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
-import { type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
-import { checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
+import { fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
+import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
+import { HOW, testFor } from "./bots/shared.ts";
+import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
 import { untar } from "./tar.ts";
@@ -34,6 +35,8 @@ export class Center extends DurableObject<Env> {
       create table if not exists jobs(id text primary key, data text not null, next integer not null);
       create table if not exists runners(model text primary key, url text not null, key text not null, tested text);
       create table if not exists job_runs(id text primary key, job text not null, name text not null, model text not null, at text not null, how text not null, status text not null, summary text not null, watch text not null, done text);
+      create table if not exists links(bot text primary key, url text not null, key text not null, tested text);
+      create table if not exists changes(id text primary key, bot text not null, owner text not null, routine text not null, name text not null, action text not null, detail text not null, at text not null, status text not null, note text not null);
       create table if not exists routines(id text primary key, bot text not null, data text not null);
       create table if not exists runs(id integer primary key, at text not null, agent text not null, status text not null, summary text not null);
       create table if not exists breaks(id integer primary key, opened text not null, agent text not null, what text not null, fix text, fixed text, came_back text);
@@ -58,7 +61,11 @@ export class Center extends DurableObject<Env> {
       this.sql("insert or ignore into runners(model, url, key) values('claude',?,?)", was.url, was.key);
       this.sql("delete from runners where model <> 'claude'");
     }
-    if (this.get("runner-version") !== RUNNER_VERSION) this.sql("update runners set tested = null");
+    // Since 0.7 every bot can have a link, so Claude's moves in with the others.
+    this.sql("insert or ignore into links select 'claude', url, key, tested from runners");
+    this.sql("delete from runners");
+    if (this.get("runner-version") !== RUNNER_VERSION) this.sql("update links set tested = null where bot = 'claude'");
+    if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'bot'")) this.sql("alter table job_runs add column bot text not null default 'claude'");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'ran_on'")) this.sql("alter table job_runs add column ran_on text not null default ''");
   }
 
@@ -104,9 +111,17 @@ export class Center extends DurableObject<Env> {
   // Reading the agents repo ----------------------------------------------------
 
   private snapshot(): Scan { return this.get<Scan>("scan") ?? { agents: [], queue: [] }; }
-  private bots(): (Bot & { seen: string; hasKey: boolean })[] {
-    return this.sql("select b.*, s.at seen, k.bot has_key from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id order by pos")
-      .map((b) => ({ id: b.id, name: b.name, home: b.home, seen: b.seen ?? "", hasKey: !!b.has_key }));
+  private bots() {
+    return this.sql("select b.*, s.at seen, k.bot has_key, l.url link, l.tested from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id left join links l on l.bot = b.id order by pos").map((b) => {
+      const c = adapter(b.id)?.connect;
+      return { id: b.id as string, name: b.name as string, home: b.home as string, seen: (b.seen ?? "") as string, hasKey: !!b.has_key, linked: !!b.link, tested: (b.tested ?? "") as string,
+        starts: adapter(b.id)?.starts ?? "check-in", connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
+    });
+  }
+  private bot(id: string): Bot {
+    const b = this.bots().find((x) => x.id === id);
+    if (!b) throw new UserError(`There is no bot called ${id}.`);
+    return b;
   }
 
   async connectRepo(repo: string, token: string): Promise<Result<null>> {
@@ -174,11 +189,11 @@ export class Center extends DurableObject<Env> {
       if (outside.some((r) => r.id === x.origin && r.enabled)) out.push({ level: "fix", title: `${x.name} may run twice`, detail: "It is on here and still on in Claude. Turn one of them off." });
       const last = this.one("select status, at, model, ran_on from job_runs where job = ? order by at desc limit 1", x.id);
       if (last?.status === "silent") out.push({ level: "look", title: `${x.name} never reported back`, detail: "Open the run to see what happened." });
-      if (last?.ran_on && !last.ran_on.toLowerCase().includes(last.model)) out.push({ level: "look", title: `${x.name} ran on a different model`, detail: `You picked ${title(last.model)}. It says it ran on ${last.ran_on}.` });
+      if (last?.ran_on && last.model && !last.ran_on.toLowerCase().includes(last.model)) out.push({ level: "look", title: `${x.name} ran on a different model`, detail: `You picked ${title(last.model)}. It says it ran on ${last.ran_on}.` });
       if (last?.status === "missed") out.push({ level: "look", title: `${x.name} missed its last run`, detail: "This app was unreachable when it was due. Run it now if you still need it." });
     }
     // Jobs here count as live schedules, so an agent that runs as one isn't reported as missing.
-    const here: Routine[] = jobs.map((x) => ({ id: x.id, bot: "claude", name: x.name, schedule: "", enabled: true, nextRun: "", lastRun: "", lastStatus: "", apps: [], prompt: "" }));
+    const here: Routine[] = jobs.map((x) => ({ id: x.id, bot: x.bot, name: x.name, schedule: "", enabled: true, nextRun: "", lastRun: "", lastStatus: "", apps: [], prompt: "" }));
     out.push(...findings(s, [...outside, ...here], this.get<string>("routines-seen") ?? ""));
     const order = { fix: 0, look: 1, save: 2 };
     return out.sort((a, b) => order[a.level] - order[b.level]);
@@ -190,7 +205,7 @@ export class Center extends DurableObject<Env> {
       agents: s.agents, queue: s.queue.map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), findings: this.findings(s),
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
-      runner: this.sql("select tested from runners").map((r) => ({ tested: (r.tested ?? "") as string }))[0] ?? null,
+      changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
@@ -201,20 +216,33 @@ export class Center extends DurableObject<Env> {
   // Scheduled jobs ----------------------------------------------------------------
 
   private jobs(): (Job & { next: string })[] {
-    return this.sql("select data, next from jobs").map((r) => ({ ...(JSON.parse(r.data) as Job), next: r.next ? new Date(r.next).toISOString() : "" })).sort((a, b) => a.name.localeCompare(b.name));
+    return this.sql("select data, next from jobs").map((r) => ({ ...(JSON.parse(r.data) as Job), bot: JSON.parse(r.data).bot ?? "claude", next: r.next ? new Date(r.next).toISOString() : "" })).sort((a, b) => a.name.localeCompare(b.name));
   }
   private job(id: string): Job {
     const r = this.one("select data from jobs where id = ?", id);
     if (!r) throw new UserError("That job is gone. Refresh the page.");
-    return JSON.parse(r.data);
+    return { bot: "claude", ...JSON.parse(r.data) } as Job;
   }
   private problems(name: string): Problem[] {
     return this.breaks().filter((b) => b.agent === name).slice(0, 8).map((b) => ({ what: b.what, state: b.state, ...(b.fix && { fix: b.fix }) }));
   }
-  private runner(): Link & { tested: string } {
-    const r = this.one("select * from runners");
-    if (!r) throw new UserError("Connect Claude in Settings first.");
+  private link(bot: string): Link & { tested: string } {
+    const r = this.one("select * from links where bot = ?", bot);
+    if (!r) throw new UserError(`Set up ${this.bot(bot).name} in Settings first.`);
     return { url: r.url, key: r.key, tested: r.tested ?? "" };
+  }
+  private ready(bot: string) {
+    if (!this.link(bot).tested) throw new UserError(`Test ${this.bot(bot).name} in Settings first, so you know it reports back.`);
+  }
+  /** The work is already waiting, so a wake-up that fails loses nothing. The bot can still collect it later. */
+  private async wake(bot: string, unattended: boolean) {
+    const link = this.one("select url, key from links where bot = ? and url <> ''", bot), wake = adapter(bot)?.connect?.wake;
+    if (!link || !wake) return;
+    try { await wake({ url: link.url, key: link.key }); } catch (e) {
+      const why = `${e instanceof UserError ? e.message : `${this.bot(bot).name} couldn't be woken.`} The work is waiting for it.`;
+      if (!unattended) throw new UserError(why);
+      await this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
+    }
   }
   private async store(j: Job) {
     this.sql("insert or replace into jobs values(?,?,?)", j.id, JSON.stringify(j), j.on ? nextRun(j.when, Date.now()) : 0);
@@ -236,16 +264,25 @@ export class Center extends DurableObject<Env> {
       else await this.start(j, "schedule").catch((e) => { if (!(e instanceof UserError)) console.error(e); });
     }
   }
-  private record(j: { id: string; name: string; model: string }, how: string, status: string, summary = ""): string {
+  private record(j: { id: string; name: string; bot: string; model: string }, how: string, status: string, summary = ""): string {
     const id = crypto.randomUUID().slice(0, 8);
-    this.sql("insert into job_runs(id, job, name, model, at, how, status, summary, watch) values(?,?,?,?,?,?,?,?,'')", id, j.id, j.name, j.model, now(), how, status, summary);
+    this.sql("insert into job_runs(id, job, name, bot, model, at, how, status, summary, watch) values(?,?,?,?,?,?,?,?,?,'')", id, j.id, j.name, j.bot, j.bot === "claude" ? j.model : "", now(), how, status, summary);
     this.sql("delete from job_runs where at < ?", new Date(Date.now() - 120 * 864e5).toISOString());
     return id;
   }
+  /** Claude is sent the job. Every other bot collects it with get_work, after a wake-up if it can be woken. */
   private async start(j: Job, how: string) {
+    if (j.bot !== "claude") {
+      if (this.one("select 1 from job_runs where job = ? and bot = ? and status = 'queued'", j.id, j.bot)) {
+        if (how === "schedule") return;
+        throw new UserError(`${j.name} is already waiting for ${this.bot(j.bot).name}.`);
+      }
+      this.record(j, how, "queued");
+      return this.wake(j.bot, how === "schedule");
+    }
     const id = this.record(j, how, "started");
     try {
-      const watch = await fire(this.runner(), { run_id: id, job: j.name, model: j.model, instructions: j.instructions, context: j.context, known_problems: this.problems(j.name) });
+      const watch = await fire(this.link("claude"), { run_id: id, job: j.name, model: j.model, instructions: j.instructions, context: j.context, known_problems: this.problems(j.name) });
       this.sql("update job_runs set watch = ? where id = ?", watch, id);
     } catch (e) {
       const why = e instanceof UserError ? e.message : "It didn't start.";
@@ -258,15 +295,19 @@ export class Center extends DurableObject<Env> {
   async saveJob(d: Row): Promise<Result<{ id: string }>> {
     return this.wrap(async () => {
       const old = d.id ? this.job(String(d.id)) : null, name = String(d.name ?? old?.name ?? "").trim(), instructions = String(d.instructions ?? old?.instructions ?? "").trim();
-      const model = String(d.model ?? old?.model ?? "sonnet") as Model;
+      const model = String(d.model ?? old?.model ?? "sonnet") as Model, bot = String(d.bot ?? old?.bot ?? "claude");
       if (!name) throw new UserError("Give the job a name.");
       if (!instructions) throw new UserError("Say what the job should do.");
       if (!MODELS.includes(model)) throw new UserError("Pick Opus, Sonnet or Haiku.");
       if (this.jobs().some((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== old?.id)) throw new UserError(`There is already a job called ${name}.`);
-      const j: Job = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name: short(name, 80), model, instructions: instructions.slice(0, 30_000), context: String(d.context ?? old?.context ?? "").trim().slice(0, 20_000),
+      this.bot(bot);
+      if (old?.on && bot !== old.bot) this.ready(bot);
+      const j: Job = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name: short(name, 80), bot, model, instructions: instructions.slice(0, 30_000), context: String(d.context ?? old?.context ?? "").trim().slice(0, 20_000),
         when: d.when ? checkWhen(d.when) : (old?.when ?? checkWhen({})), on: old?.on ?? false, origin: old?.origin ?? String(d.origin ?? "") };
       // A job's past problems are filed under its name.
       if (old && old.name !== j.name) this.sql("update breaks set agent = ? where agent = ?", j.name, old.name);
+      // A run the old bot hasn't collected goes nowhere, so one job never runs on two bots.
+      if (old && old.bot !== bot) this.sql("delete from job_runs where job = ? and status = 'queued'", j.id);
       await this.store(j);
       return { id: j.id };
     });
@@ -285,36 +326,88 @@ export class Center extends DurableObject<Env> {
   async turnJob(id: string, on: boolean): Promise<Result<null>> {
     return this.wrap(async () => {
       const j = this.job(id);
-      if (on && !this.runner().tested) throw new UserError("Test the Claude connection in Settings first, so you know it reports back.");
+      if (on) this.ready(j.bot);
+      else this.sql("delete from job_runs where job = ? and status = 'queued'", id);
       if (on && !nextRun(j.when, Date.now())) throw new UserError("Pick days and a time first. Without them, use Run now.");
       await this.store({ ...j, on });
       return null;
     });
   }
-  async runJob(id: string): Promise<Result<null>> { return this.wrap(async () => { await this.start(this.job(id), "you"); return null; }); }
-  async removeJob(id: string) { this.sql("delete from jobs where id = ?", id); await this.wind(); }
+  async runJob(id: string): Promise<Result<null>> { return this.wrap(async () => { const j = this.job(id); if (j.bot !== "claude") this.ready(j.bot); await this.start(j, "you"); return null; }); }
+  async removeJob(id: string) { this.sql("delete from jobs where id = ?", id); this.sql("delete from job_runs where job = ? and status = 'queued'", id); await this.wind(); }
 
-  async connectRunner(url: string, key: string): Promise<Result<null>> {
+  async connectLink(bot: string, url: string, key: string): Promise<Result<null>> {
     return this.wrap(() => {
-      const l = checkLink(url, key);
-      this.sql("insert or replace into runners(model, url, key) values('claude',?,?)", l.url, l.key);
+      const c = adapter(bot)?.connect;
+      if (!c) throw new UserError(`${this.bot(bot).name} collects its own work, so there is nothing to paste.`);
+      const l = c.check(url, key);
+      this.sql("insert or replace into links(bot, url, key) values(?,?,?)", bot, l.url, l.key);
       return null;
     });
   }
-  async dropRunner(): Promise<Result<null>> {
+  async dropLink(bot: string): Promise<Result<null>> {
     return this.wrap(() => {
-      const on = this.jobs().filter((x) => x.on).length;
+      const on = this.jobs().filter((x) => x.on && x.bot === bot).length;
       if (on) throw new UserError(`${on} ${on > 1 ? "jobs are" : "job is"} still on. Pause ${on > 1 ? "them" : "it"} first.`);
-      this.sql("delete from runners");
+      this.sql("delete from links where bot = ?", bot);
       return null;
     });
   }
-  async testRunner(): Promise<Result<null>> {
+  async testBot(bot: string): Promise<Result<null>> {
     return this.wrap(async () => {
-      this.runner();
-      await this.start({ id: "", name: "Setup test", model: "" as Model, on: false, origin: "", context: "", when: checkWhen({}), instructions: TEST }, "you");
+      if (adapter(bot)?.connect) this.link(bot);
+      this.sql("delete from job_runs where job = '' and bot = ? and status = 'queued'", bot);
+      await this.start({ id: "", name: "Setup test", bot: this.bot(bot).id, model: "" as Model, on: false, origin: "", context: "", when: checkWhen({}), instructions: TEST }, "you");
       return null;
     });
+  }
+
+  // Work that bots collect ---------------------------------------------------------
+
+  /** Hands each item over once. It is marked as started before it leaves, so two check-ins can't both do it. */
+  getWork(bot: string, reporter: string) {
+    if (bot === "claude") return { error: 'Claude is sent its jobs directly. Say which bot you are: "duet", "grok-bot" or "muse".' };
+    if (!this.bots().some((b) => b.id === bot)) return { error: `There is no bot "${bot}".` };
+    this.saw(bot);
+    const repo = this.get<{ repo: string }>("repo")?.repo ?? "", jobs = [], at = now();
+    for (const r of this.sql("select * from job_runs where bot = ? and status = 'queued' order by at", bot)) {
+      const j = r.job ? this.jobs().find((x) => x.id === r.job) : undefined;
+      if (r.job && !j) { this.sql("delete from job_runs where id = ?", r.id); continue; }
+      this.sql("update job_runs set status = 'started', at = ? where id = ?", at, r.id);
+      jobs.push({ id: r.id, job: r.name, instructions: j ? j.instructions : testFor(repo), context: j?.context ?? "", known_problems: j ? this.problems(j.name) : [] });
+    }
+    // One Grok bot can't change another's schedules, so it only gets its own.
+    const mine = this.sql("select * from changes where bot = ? and status = 'queued' and (owner = '' or owner = ?) order by at", bot, reporter);
+    for (const c of mine) this.sql("update changes set status = 'started', at = ? where id = ?", at, c.id);
+    const changes = mine.map((c) => ({ id: c.id, routine: c.name, routine_id: c.routine.split(":").at(-1), action: c.action, detail: c.detail }));
+    return { ...(jobs.length + changes.length && { how: HOW }), jobs, changes };
+  }
+
+  /** Asks a bot to change a schedule it keeps itself. A newer request for the same schedule replaces one still waiting. */
+  async changeRoutine(id: string, action: string, detail: string): Promise<Result<null>> {
+    return this.wrap(async () => {
+      const r = this.routines().find((x) => x.id === id);
+      if (!r) throw new UserError("That schedule is gone. Refresh the page.");
+      if (r.bot === "claude") throw new UserError("Claude can't change its own tasks from here. Move it to this app instead.");
+      if (!ACTIONS.includes(action as Action)) throw new UserError("Pick pause, resume, run or adjust.");
+      if (action === "adjust" && !detail.trim()) throw new UserError("Say what should change.");
+      this.ready(r.bot);
+      this.sql("delete from changes where routine = ? and status = 'queued'", id);
+      this.sql("insert into changes values(?,?,?,?,?,?,?,?,'queued','')", crypto.randomUUID().slice(0, 8), r.bot, r.owner ?? "", id, r.name, action, short(detail.trim(), 2000), now());
+      this.sql("delete from changes where at < ?", new Date(Date.now() - 120 * 864e5).toISOString());
+      await this.wake(r.bot, false);
+      return null;
+    });
+  }
+  cancelChange(id: string) { this.sql("delete from changes where id = ? and status = 'queued'", id); }
+  private async finishChange(id: string, status: string, note: string): Promise<string> {
+    const c = this.one("select * from changes where id = ?", id)!;
+    this.sql("update changes set status = ?, note = ? where id = ?", status, short(note, 600), id);
+    const r = this.routines().find((x) => x.id === c.routine);
+    // Show it straight away. The bot's next full list has the final word.
+    if (r && status === "ok" && (c.action === "pause" || c.action === "resume")) this.sql("update routines set data = ? where id = ?", JSON.stringify({ ...r, enabled: c.action === "resume" }), r.id);
+    await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${c.name}: ${{ pause: "paused", resume: "back on", run: "ran", adjust: "adjusted" }[c.action as Action]}` : `${c.name}: ${c.action} ${status === "waiting" ? "needs you" : "failed"}`, note, "schedules");
+    return "Recorded.";
   }
 
   /** Runs every half hour. A run that starts and then goes quiet is the one failure nothing else would mention. */
@@ -324,6 +417,12 @@ export class Center extends DurableObject<Env> {
       this.sql("update job_runs set status = 'silent', summary = 'It started but never reported back.' where id = ?", r.id);
       await this.notify("problems", `${r.name} never reported back`, "Open the run to see what happened.", r.job ? "schedules" : "settings");
     }
+    // Bots check in twice a day, so a day and a bit without a visit means the check-in itself has stopped.
+    const late = [...this.sql("select id, name, bot from job_runs where status = 'queued' and at < ?", before(26 * 60)), ...this.sql("select id, name, bot from changes where status = 'queued' and at < ?", before(26 * 60))];
+    this.sql("update job_runs set status = 'missed', summary = 'It was never collected.' where status = 'queued' and at < ?", before(26 * 60));
+    this.sql("update changes set status = 'failed', note = 'It was never collected.' where status = 'queued' and at < ?", before(26 * 60));
+    for (const b of new Set(late.map((x) => x.bot))) await this.notify("problems", `${this.bots().find((x) => x.id === b)?.name ?? b} hasn't checked in`, `Not collected: ${late.filter((x) => x.bot === b).map((x) => x.name).join(", ")}.`, "settings");
+    this.sql("update changes set status = 'failed', note = 'It was collected, but never reported back.' where status = 'started' and at < ?", before(180));
     await this.refresh();
   }
 
@@ -342,7 +441,7 @@ export class Center extends DurableObject<Env> {
       let jobs = 0, breaks = 0;
       for (const j of d.jobs) {
         if (have.has(String(j?.name).trim().toLowerCase())) continue;
-        const r = await this.saveJob({ name: j.name, model: j.model, instructions: j.instructions, context: j.context, when: j.when, origin: j.origin });
+        const r = await this.saveJob({ name: j.name, bot: this.bots().some((b) => b.id === j.bot) ? j.bot : "claude", model: j.model, instructions: j.instructions, context: j.context, when: j.when, origin: j.origin });
         if (!r.ok) throw new UserError(`${j.name}: ${r.error}`);
         jobs++;
       }
@@ -375,7 +474,8 @@ export class Center extends DurableObject<Env> {
   }
   removeBot(id: string) {
     if (BOTS.some((b) => b.id === id)) return;
-    for (const t of ["keys", "seen", "routines"]) this.sql(`delete from ${t} where bot = ?`, id);
+    for (const j of this.jobs().filter((x) => x.bot === id)) this.sql("update jobs set data = ?, next = 0 where id = ?", JSON.stringify({ ...this.job(j.id), bot: "claude", on: false }), j.id);
+    for (const t of ["keys", "seen", "routines", "links", "changes"]) this.sql(`delete from ${t} where bot = ?`, id);
     this.sql("delete from bots where id = ?", id);
   }
 
@@ -440,12 +540,14 @@ export class Center extends DurableObject<Env> {
     const r = this.one("select * from job_runs where id = ?", id)!;
     let { summary, ranOn } = readRanOn(text);
     const version = summary.match(/^[ \t]*Instructions version:[ \t]*(\S+)$/im)?.[1].replace(/\.$/, "");
-    if (!r.job && status === "ok" && version !== RUNNER_VERSION) [status, summary] = ["failed", "Claude answered, but the task still has old instructions. Copy the new ones from Setup steps, paste them as its prompt, save, then test again."];
-    else if (!r.job && status === "ok" && !MODELS.every((m) => ranOn.toLowerCase().includes(m))) [status, summary] = ["failed", `Claude didn't reach all three models. It said: ${ranOn || "nothing about models"}. ${summary}`];
+    summary = summary.replace(/^[ \t]*Instructions version:.*$/im, "").trim();
+    const claude = r.bot === "claude", who = this.bots().find((b) => b.id === r.bot)?.name ?? r.bot;
+    if (!r.job && claude && status === "ok" && version !== RUNNER_VERSION) [status, summary] = ["failed", "Claude answered, but the task still has old instructions. Copy the new ones from Setup steps, paste them as its prompt, save, then test again."];
+    else if (!r.job && claude && status === "ok" && !MODELS.every((m) => ranOn.toLowerCase().includes(m))) [status, summary] = ["failed", `Claude didn't reach all three models. It said: ${ranOn || "nothing about models"}. ${summary}`];
     this.sql("update job_runs set status = ?, summary = ?, ran_on = ?, done = ? where id = ?", status, short(summary, 2000), ranOn, now(), id);
     if (!r.job) {
-      if (status === "ok") { this.sql("update runners set tested = ?", now()); this.set("runner-version", RUNNER_VERSION); }
-      await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? "Claude is ready" : "The Claude test failed", summary, "settings");
+      if (status === "ok") { this.sql("insert into links values(?,'','',?) on conflict(bot) do update set tested = excluded.tested", r.bot, now()); if (claude) this.set("runner-version", RUNNER_VERSION); }
+      await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${who} is ready` : `The ${who} test failed`, summary, "settings");
       return "Recorded.";
     }
     if (status === "failed" && !this.breaks().some((b) => b.agent === r.name && b.state !== "fix holding")) await this.addBreak(summary || "The run failed.", r.name);
@@ -461,6 +563,7 @@ export class Center extends DurableObject<Env> {
   }
   async logRun(agent: string, status: string, summary: string): Promise<string> {
     if (this.one("select 1 from job_runs where id = ?", agent)) return this.finishRun(agent, status, summary);
+    if (this.one("select 1 from changes where id = ?", agent)) return this.finishChange(agent, status, summary);
     this.sql("insert into runs(at, agent, status, summary) values(?,?,?,?)", now(), agent, status, short(summary, 300));
     this.sql("delete from runs where id <= (select max(id) from runs) - 1000");
     if (status !== "ok") await this.notify("problems", status === "failed" ? `${agent} failed` : `${agent} is waiting for you`, summary, status === "failed" ? "health" : "queue");

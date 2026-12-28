@@ -4,15 +4,17 @@ One connector, one folder per bot. Every bot connects to the same address, `/mcp
 
 | Folder | How work reaches it | How the connector knows it | Status |
 |---|---|---|---|
-| [`claude/`](claude/README.md) | This app starts it | Sign-in from claude.ai | Built. Owner is testing |
-| [`grok-bot/`](grok-bot/README.md) | This app starts it, by webhook | Sign-in from cursor.com | Reports only |
-| [`duet/`](duet/README.md) | It checks in | Shares Claude's sign-in | Reports only, through Claude's list |
-| [`muse/`](muse/README.md) | It checks in | Its own key | Reports only |
+| [`claude/`](claude/README.md) | This app sends it the job | Sign-in from claude.ai | Built. Owner is testing |
+| [`grok-bot/`](grok-bot/README.md) | This app wakes it, then it collects | Sign-in from cursor.com | Shared side built. Not tried on the real bot |
+| [`duet/`](duet/README.md) | It checks in twice a day and collects | Shares Claude's sign-in, and says it is Duet | Shared side built. Not tried on the real bot |
+| [`muse/`](muse/README.md) | It checks in twice a day and collects | Its own key | Shared side built. Not tried on the real bot |
+
+**Are you one of these bots, here to finish your side? Follow [BUILD.md](BUILD.md).**
 
 ## Working on one bot while someone else works on another
 
 - Stay in that bot's folder and its tests. Work on a branch named after the bot, and merge one at a time, because `main` goes live.
-- Shared files are `types.ts`, `index.ts`, `../tools.ts`, `../center.ts` and `../jobs.ts`. Change one in its own small commit, and tell whoever else is working.
+- Shared files are `types.ts`, `index.ts`, `shared.ts`, `../tools.ts`, `../center.ts` and `../jobs.ts`. Change one in its own small commit, and tell whoever else is working.
 - Keep that vendor's addresses, headers, limits and message wording in its folder. Nothing outside it should need to know them.
 - Update the folder's README when you learn how the bot really behaves. Say what you tested and what you only read.
 
@@ -24,20 +26,19 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 |---|---|---|---|---|---|
 | `log_run`, `report_problem`, `save_routines` | Yes | Yes | Yes | Yes | Built |
 | `list_agents`, `get_agent`, `get_health` | Yes | Yes | Yes | Yes | Built |
+| `get_work` (collect due jobs and schedule changes, once each) | For Duet | Yes | Yes | Yes | Built |
 | `save_job` (suggest a job, saved switched off) | Yes | No | No | No | Built |
-| `get_work` (collect jobs that are due, once each) | No | No | Yes | Yes | Next |
-| `get_decisions` (collect what the owner approved, edited or skipped) | Yes | Yes | Yes | Yes | After `get_work` |
+| `get_decisions` (collect what the owner approved, edited or skipped in the queue) | Yes | Yes | Yes | Yes | Next |
 
-Duet arrives through Claude's sign-in, so in practice it sees Claude's list. `get_work` will need it to say it is Duet.
+## How work moves
 
-## Shared work, in order
+1. A job is due, or the owner asks for something. It waits here under that bot's name.
+2. If the bot can be woken, this app wakes it. If that fails, the work still waits.
+3. The bot calls `get_work`. Each item is marked as taken before it leaves, so it is never handed out twice.
+4. The bot finishes each item with `log_run`. After three hours of silence the owner is told.
+5. Work nobody collects within 26 hours is dropped, and the owner is told the bot hasn't checked in.
 
-Do these before the bot folders need them. Each is one small change to the shared files.
-
-1. Give a job a `bot`, defaulting to Claude, and let each folder provide its own start.
-2. Add `get_work`. A job that is due waits there until its bot collects it, and is handed over once.
-3. Add a test per bot, like Claude's. A bot can't be given jobs until its test passes.
-4. Add `get_decisions`.
+Pausing a job, or moving it to another bot, takes back a run that hasn't been collected.
 
 ## Rules for every bot
 

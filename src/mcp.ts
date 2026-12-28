@@ -6,7 +6,7 @@ import type { Center } from "./center.ts";
 import { TOOLS } from "./tools.ts";
 
 export async function mcp(request: Request, center: DurableObjectStub<Center>, bot: string): Promise<Response> {
-  const server = new McpServer({ name: "control-center", version: "0.6.0" });
+  const server = new McpServer({ name: "control-center", version: "0.7.0" });
   for (const name of toolsFor(bot)) TOOLS[name]({ server, center, bot });
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server.connect(transport);

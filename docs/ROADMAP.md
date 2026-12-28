@@ -5,7 +5,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.2 On your phone.** Web app, notifications, connector.
 - [x] **0.4 Control.** The app owns Claude's schedules: pause, run, edit, switch models, and learn from past problems. Replaces chat.
 - [x] **0.5 Sturdier.** One Claude task for every model, an alert when a run goes quiet, and backup.
-- [ ] **0.6 One adapter per bot.** The folders are in `src/bots/`, each with its own plan and checklist. Claude is built. Next is the shared work listed there, then Grok Bot, Duet and Muse.
+- [ ] **0.6 One adapter per bot.** The folders are in `src/bots/`, each with its own plan and checklist. Claude is built, and so is the shared side: collecting work, changing schedules and moving a job between bots by hand. Each bot now finishes its own folder with `src/bots/BUILD.md`.
 - [ ] **0.7 Decisions flow back.** See the plan below.
 - [ ] **0.8 Switch bots.** See the plan below.
 - [ ] **0.9 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.

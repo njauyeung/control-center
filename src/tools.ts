@@ -10,8 +10,17 @@ type Context = { server: McpServer; center: DurableObjectStub<Center>; bot: stri
 const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
 const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-export type ToolName = "save_job" | "log_run" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = "get_work" | "save_job" | "log_run" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
+  get_work: ({ server, center, bot }) => server.registerTool("get_work", {
+    title: "Collect work", annotations: write,
+    description: "Collect the jobs that are due and the schedule changes the owner asked for. Each item is handed over once, so do everything you get. Finish each one with log_run, using its id. Claude's own jobs don't come through here.",
+    inputSchema: {
+      bot: z.string().describe('Which bot you are: "duet", "grok-bot" or "muse"'),
+      reporter: z.string().default("").describe("Only for Grok Bot: your own bot's name, the same one you use in save_routines"),
+    },
+  }, async (a) => text(await center.getWork(bot === "claude" ? a.bot : bot, a.reporter.trim()))),
+
   save_job: ({ server, center }) => server.registerTool("save_job", {
     title: "Suggest a job", annotations: write,
     description: "Add a scheduled Claude job to Control Center, for example to move a scheduled task there. It is saved switched off; only the owner can turn it on. Existing jobs can't be changed this way.",
@@ -24,7 +33,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   log_run: ({ server, center }) => server.registerTool("log_run", {
     title: "Log a run", annotations: write,
     description: "Record that a run finished. This is the last step of every job Control Center starts. Use ok when the work is done, failed when it isn't, and waiting when the owner has to approve something. Keep the summary short and plain, with no secrets or contact details.",
-    inputSchema: { agent: z.string().describe("The run_id if Control Center started this run, otherwise the agent's name"), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().default("") },
+    inputSchema: { agent: z.string().describe("The run_id or item id if this work came from Control Center, otherwise the agent's name"), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().default("") },
   }, async (a) => text(await center.logRun(a.agent, a.status, a.summary))),
 
   report_problem: ({ server, center }) => server.registerTool("report_problem", {

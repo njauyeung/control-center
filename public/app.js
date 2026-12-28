@@ -43,11 +43,12 @@ const finding = (f) => el("div", { class: "row" }, el("h3", {}, dot(LV[f.level])
 const field = (label, props) => el("label", { class: "s" }, label, el("input", props));
 
 const MODEL = { opus: ["Opus", "Research, writing and harder judgment"], sonnet: ["Sonnet", "Everyday work with clear steps"], haiku: ["Haiku", "Quick checks and simple commands"] };
-const RUN = { ok: ["green", "Done"], failed: ["red", "Failed"], waiting: ["amber", "Needs you"], started: ["amber", "Running"], missed: ["amber", "Missed"], silent: ["amber", "No report"] };
+const RUN = { ok: ["green", "Done"], failed: ["red", "Failed"], waiting: ["amber", "Needs you"], started: ["amber", "Running"], missed: ["amber", "Missed"], silent: ["amber", "No report"], queued: ["", "Waiting to be collected"] };
+const ready = () => S.bots.filter((b) => b.tested);
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** Does something, then redraws without closing what was open. */
 const change = (path, body, done) => act(async () => { await api(path, typeof body === "function" ? body() : body); await load(); }, done);
-const runRow = (r, title) => el("div", { class: "row r-r" }, el("h3", {}, dot(RUN[r.status][0]), title ?? r.name), el("span", { class: "m s" }, [RUN[r.status][1], r.ran_on || MODEL[r.model]?.[0]].filter(Boolean).join(" · ")), el("span", {}, r.summary || (r.status === "started" ? "Working on it…" : "")), el("span", { class: "m s" }, title ? "" : when(r.at) + " ", web(r.watch) && el("a", { href: r.watch, target: "_blank", rel: "noreferrer", class: "m" }, "Open run")));
+const runRow = (r, title) => el("div", { class: "row r-r" }, el("h3", {}, dot(RUN[r.status][0]), title ?? r.name), el("span", { class: "m s" }, [RUN[r.status][1], r.bot === "claude" || !r.bot ? r.ran_on || MODEL[r.model]?.[0] : name(r.bot)].filter(Boolean).join(" · ")), el("span", {}, r.summary || (r.status === "started" ? "Working on it…" : "")), el("span", { class: "m s" }, title ? "" : when(r.at) + " ", web(r.watch) && el("a", { href: r.watch, target: "_blank", rel: "noreferrer", class: "m" }, "Open run")));
 /** A foldout that stays open when the page redraws. */
 const fold = (key, sum, ...body) => { const d = el("details", { id: key, open: open.has(key) }, el("summary", {}, sum), ...body); d.addEventListener("toggle", () => (d.open ? open.add(key) : open.delete(key))); return d; };
 
@@ -60,23 +61,36 @@ function jobForm(j) {
   const f = el("form", { class: "in form", onsubmit: act(async () => {
     const v = (k) => f.elements[k].value, days = kind.value === "week" ? [...pick] : [];
     if (kind.value === "week" && !days.length) throw Error("Pick at least one day.");
-    const { id } = await api("job-save", { id: j?.id, name: v("name"), model: j ? j.model : v("model"), instructions: v("instructions"), context: v("context"), when: { days, monthday: kind.value === "month" ? Number(v("monthday")) : 0, time: v("time"), tz: w.tz } });
+    const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: f.elements.bot ? v("bot") : (j?.bot ?? "claude"), model: j ? j.model : v("model"), instructions: v("instructions"), context: v("context"), when: { days, monthday: kind.value === "month" ? Number(v("monthday")) : 0, time: v("time"), tz: w.tz } });
     open.delete("new-job"); open.delete("edit-" + id); await load();
   }, "Saved") }, field("Name", { name: "name", value: j?.name ?? "", required: true, maxlength: "80" }),
-    !j && el("label", { class: "s" }, "Model", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t}: ${d.toLowerCase()}`)))),
+    ready().some((b) => b.id !== "claude") && el("label", { class: "s" }, "Bot", el("select", { name: "bot" }, S.bots.filter((b) => b.tested || b.id === (j?.bot ?? "claude")).map((b) => el("option", { value: b.id, selected: b.id === (j?.bot ?? "claude") }, b.name)))),
+    !j && el("label", { class: "s" }, "Model, for Claude", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t}: ${d.toLowerCase()}`)))),
     el("label", { class: "s" }, "When", kind), chips, date, time,
     el("label", { class: "s" }, "What it should do", el("textarea", { name: "instructions", rows: "8", required: true }, j?.instructions ?? "")),
     el("label", { class: "s" }, "Extra context", el("textarea", { name: "context", rows: "4", placeholder: "Anything it should know on every run, such as what you care about right now" }, j?.context ?? "")),
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, j ? "Save" : "Add job"), j && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm(`Delete ${j.name}? Its schedule and instructions are gone for good.`)) { await api("job-remove", { id: j.id }); await load(); } }) }, "Delete")));
   return f;
 }
+/** Buttons for a schedule the bot keeps itself. The bot makes the change and reports back. */
+function control(r) {
+  const b = B(r.bot), last = S.changes.find((c) => c.routine === r.id);
+  if (!b || r.bot === "claude") return null;
+  if (!b.tested) return el("p", { class: "m s" }, `To pause, run or adjust this from here, set up ${b.name} in Settings.`);
+  const ask = (action, label) => el("button", { class: "btn", onclick: act(async () => { if (action === "run" && !confirm(`Run ${r.name} now? It counts toward your ${b.name} plan.`)) return; try { await api("change", { id: r.id, action }); } finally { await load(); } say(`${b.name} will do it`); }) }, label);
+  const SAY = { queued: `${b.name} will collect it${b.starts === "now" ? "" : " at its next check-in"}`, started: "Being done now", ok: "Done", failed: "Didn’t work", waiting: "Needs you" };
+  return [el("div", { class: "bar" }, r.enabled ? ask("pause", "Pause") : ask("resume", "Resume"), ask("run", "Run now")),
+    last && el("p", { class: "s" }, dot(last.status === "ok" ? "green" : last.status === "failed" ? "red" : "amber"), `${last.action[0].toUpperCase() + last.action.slice(1)}${last.detail ? `: ${last.detail}` : ""}. ${SAY[last.status]}${last.note ? `: ${last.note}` : ""} `, last.status === "queued" && el("button", { class: "btn", onclick: change("change-cancel", { id: last.id }, "Cancelled") }, "Cancel")),
+    fold("adjust-" + r.id, el("h3", { class: "m" }, "Adjust"), el("form", { class: "in form", onsubmit: (e) => act(async () => { try { await api("change", { id: r.id, action: "adjust", detail: e.target.elements.detail.value }); open.delete("adjust-" + r.id); } finally { await load(); } }, `${b.name} will make the change`)(e) },
+      el("label", { class: "s" }, "What should change?", el("textarea", { name: "detail", rows: "3", required: true, placeholder: "For example: run at 8 AM on weekdays, and skip companies we already contacted" })), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Send"))))];
+}
 function jobRow(j) {
   const runs = S.jobRuns.filter((r) => r.job === j.id), last = runs[0];
   const sum = el("div", { class: "job" + (j.on ? "" : " off") }, el("div", {}, el("h3", {}, dot(last ? RUN[last.status][0] : ""), j.name), el("p", { class: "m s" }, j.schedule), el("p", { class: "m s" }, j.on ? `Next ${when(j.next)}` : "Paused", last ? `. ${RUN[last.status][1]} ${when(last.at)}` : "")));
   const flip = el("button", { class: "sw", role: "switch", "aria-checked": String(j.on), "aria-label": `${j.name} is ${j.on ? "on" : "paused"}`, onclick: change("job-turn", { id: j.id, on: !j.on }, j.on ? `${j.name} paused` : `${j.name} is on`) });
-  const model = el("select", { "aria-label": `Model for ${j.name}`, onchange: (e) => { const m = e.target.value; act(() => api("job-save", { id: j.id, model: m }), `Runs on ${MODEL[m][0]} from now on`)().then(load); } }, Object.entries(MODEL).map(([k, [t]]) => el("option", { value: k, selected: j.model === k }, t)));
+  const model = j.bot !== "claude" ? el("span", { class: "m s", style: "margin-top:26px" }, name(j.bot)) : el("select", { "aria-label": `Model for ${j.name}`, onchange: (e) => { const m = e.target.value; act(() => api("job-save", { id: j.id, model: m }), `Runs on ${MODEL[m][0]} from now on`)().then(load); } }, Object.entries(MODEL).map(([k, [t]]) => el("option", { value: k, selected: j.model === k }, t)));
   return el("div", { class: "jobline" }, fold("job-" + j.id, sum, el("div", { class: "in" },
-    el("div", { class: "bar" }, el("button", { class: "btn", onclick: act(async () => { if (!confirm(`Run ${j.name} now? It counts toward your Claude plan.`)) return; await api("job-run", { id: j.id }); await load(); say("Started"); }) }, "Run now")),
+    el("div", { class: "bar" }, el("button", { class: "btn", onclick: act(async () => { if (!confirm(`Run ${j.name} now? It counts toward your ${name(j.bot)} plan.`)) return; await api("job-run", { id: j.id }); await load(); say(j.bot === "claude" ? "Started" : `${name(j.bot)} will collect it`); }) }, "Run now")),
     j.problems.length ? el("div", {}, el("p", { class: "s", style: "font-weight:600" }, "It is told about these on every run"), el("ul", {}, j.problems.map((p) => el("li", { class: "s" }, dot(p.state === "fix holding" ? "green" : "red"), p.what, p.fix && el("span", { class: "m" }, ` Fix: ${p.fix}`))))) : null,
     runs.length ? el("div", {}, runs.slice(0, 5).map((r) => runRow(r, when(r.at)))) : null,
     fold("edit-" + j.id, el("h3", { class: "m" }, "Edit"), jobForm(j)))), model, flip);
@@ -88,7 +102,7 @@ const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform ==
 const V = {
   overview() {
     const fix = S.findings.filter((f) => f.level === "fix"), rest = S.findings.length - fix.length, waiting = S.queue.filter((i) => !i.hidden);
-    const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", S.runner?.tested, "claude"], ["Turn on phone notifications", S.phones, "alerts"]];
+    const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length;
     const out = [head(!S.repo ? "Welcome" : fix.length ? `${n(fix.length, "thing")} to fix` : "Nothing is broken", S.repo && `${n(waiting.length, "item")} waiting for you, ${waiting.filter((i) => i.rag === "red").length} urgent. Read ${when(S.scanned)}.`,
       S.repo && el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh"))];
@@ -97,27 +111,27 @@ const V = {
     if (rest) out.push(el("button", { class: "btn", style: "margin-top:12px", onclick: () => go("health") }, `See ${rest} more to look at`));
     const now = S.jobRuns.filter((r) => r.job && r.status === "started" && Date.now() - Date.parse(r.at) < 108e5);
     if (now.length) out.push(el("h2", {}, "Running now"), ...now.map((r) => runRow(r)));
-    const next = [...S.jobs.filter((j) => j.on).map((j) => [j.next, j.name, `Claude ${MODEL[j.model][0]}`]), ...S.routines.filter((r) => r.enabled && Date.parse(r.nextRun) > Date.now()).map((r) => [r.nextRun, r.name, name(r.bot)])].sort((a, b) => Date.parse(a[0]) - Date.parse(b[0])).slice(0, 6);
+    const next = [...S.jobs.filter((j) => j.on).map((j) => [j.next, j.name, j.bot === "claude" ? `Claude ${MODEL[j.model][0]}` : name(j.bot)]), ...S.routines.filter((r) => r.enabled && Date.parse(r.nextRun) > Date.now()).map((r) => [r.nextRun, r.name, name(r.bot)])].sort((a, b) => Date.parse(a[0]) - Date.parse(b[0])).slice(0, 6);
     if (next.length) out.push(el("h2", {}, "Up next"), ...next.map(([t, a, b]) => el("div", { class: "row r-n" }, el("h3", {}, a), el("span", { class: "m" }, b), el("span", {}, when(t)))));
-    const past = [...S.jobRuns.filter((r) => r.job && r.status !== "started"), ...S.runs.map((r) => ({ ...r, name: r.agent }))].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
+    const past = [...S.jobRuns.filter((r) => r.job && !["started", "queued"].includes(r.status)), ...S.runs.map((r) => ({ ...r, name: r.agent }))].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
     if (past.length) out.push(el("h2", {}, "Latest runs"), ...past.map((r) => runRow(r)));
     return out;
   },
 
   schedules() {
-    const others = S.routines.filter((r) => !who || r.bot === who), show = !who || who === "claude", noted = S.agents.filter((a) => !["duet", "claude"].includes(a.bot) && (!who || a.bot === who) && !S.routines.some((r) => r.bot === a.bot && a.runs.includes(r.name)));
+    const others = S.routines.filter((r) => !who || r.bot === who), noted = S.agents.filter((a) => !["duet", "claude"].includes(a.bot) && (!who || a.bot === who) && !S.routines.some((r) => r.bot === a.bot && a.runs.includes(r.name)));
     const used = new Set(["claude", ...S.routines.map((r) => r.bot), ...S.agents.map((a) => a.bot)]);
-    const out = [head("Schedules", "Switch a job on or off, or change its model, right here."), el("div", { class: "tabs filter" }, [["", "All"], ...S.bots.filter((b) => used.has(b.id)).map((b) => [b.id, b.name])].map(([id, t]) => el("button", { class: "pick", "aria-pressed": String(who === id), onclick: () => { who = id; go("schedules"); } }, t)))];
-    if (show) {
+    const out = [head("Schedules", "Switch jobs on or off, run them now, or change who runs them."), el("div", { class: "tabs filter" }, [["", "All"], ...S.bots.filter((b) => used.has(b.id)).map((b) => [b.id, b.name])].map(([id, t]) => el("button", { class: "pick", "aria-pressed": String(who === id), onclick: () => { who = id; go("schedules"); } }, t)))];
+    {
       out.push(el("h2", {}, "Run by this app"));
-      if (!S.runner?.tested) out.push(el("div", { class: "todo", style: "margin-bottom:12px" }, el("p", {}, "Connect Claude before you switch a job on."), el("button", { class: "btn", style: "margin-top:12px", onclick: () => { go("settings"); $("claude").scrollIntoView(); } }, "Connect Claude")));
-      out.push(...S.jobs.map(jobRow), fold("new-job", el("h3", { class: "m" }, S.jobs.length ? "Add a job" : "Add your first job"), jobForm()));
+      if (!who && !ready().length) out.push(el("div", { class: "todo", style: "margin-bottom:12px" }, el("p", {}, "Connect Claude before you switch a job on."), el("button", { class: "btn", style: "margin-top:12px", onclick: () => { go("settings"); $("claude").scrollIntoView(); } }, "Connect Claude")));
+      out.push(...S.jobs.filter((j) => !who || j.bot === who).map(jobRow), fold("new-job", el("h3", { class: "m" }, S.jobs.length ? "Add a job" : "Add your first job"), jobForm()));
     }
-    if (others.length || noted.length) out.push(el("h2", {}, "Run by the bots themselves"), el("p", { class: "m s", style: "margin-bottom:8px" }, "You can see these here. Change them in the bot’s own app."));
+    if (others.length || noted.length) out.push(el("h2", {}, "Run by the bots themselves"), el("p", { class: "m s", style: "margin-bottom:8px" }, "The bot keeps these schedules. Changes you make here are sent to it, and it reports back. Claude’s have to be moved here first."));
     for (const r of [...others].sort((a, b) => a.bot.localeCompare(b.bot))) {
       const bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
       out.push(fold("r-" + r.id, el("div", { class: "row r-r" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : "green"), r.name), el("span", { class: "m" }, name(r.bot) + (r.owner ? ` · ${r.owner}` : "")), el("span", {}, r.schedule || "No schedule"), el("span", { class: "m s" }, !r.enabled ? "Paused" : r.lastRun ? `Last ran ${when(r.lastRun)}` : "Not run yet")),
-        el("div", { class: "in" }, r.moved && el("p", {}, "This one also runs from this app now. Pause it in Claude so it doesn’t run twice."),
+        el("div", { class: "in" }, control(r), r.moved && el("p", {}, "This one also runs from this app now. Pause it in Claude so it doesn’t run twice."),
           r.movable && el("div", {}, el("p", { style: "margin-bottom:8px" }, "Move it here to pause it, edit it or change its model from this app. It starts switched off."), el("button", { class: "btn pri", onclick: change("job-move", { id: r.id }, "Moved. Turn it on when you’re ready.") }, "Move here")), r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null, web(B(r.bot)?.home) && link(B(r.bot).home, `Open ${name(r.bot)}`))));
     }
     out.push(...noted.map((a) => el("div", { class: "row r-r" }, el("h3", {}, a.name), el("span", { class: "m" }, name(a.bot)), el("span", {}, a.runs || "Not stated"), el("span", { class: "m s" }, "From your notes"))));
@@ -174,12 +188,16 @@ const V = {
       idle(); return box;
     };
     const has = (id) => S.routines.some((r) => r.bot === id), T = S.setup;
+    /** The last steps are the same for every bot: paste what it needs, then prove it reports back. */
+    const prove = (b) => { const t = S.jobRuns.find((r) => !r.job && r.bot === b.id), ok = !b.connect || b.linked; return el("li", {}, b.starts === "now" ? "Test it." : `Test it, then run the check-in in ${b.name}, or wait for the next one.`, el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: b.tested ? "btn" : "btn pri", type: "button", disabled: !ok, onclick: change("runner-test", { bot: b.id }, b.starts === "now" ? "Test sent" : "Waiting for its next check-in") }, b.tested ? "Test again" : "Test it"), el("span", { class: "m s" }, b.tested ? `Ready since ${when(b.tested)}` : ok ? "Not tested yet" : "Paste its webhook first")), t && runRow(t)); };
+    const paste = (b) => el("li", {}, `Copy the ${b.connect.urlLabel.toLowerCase()} and ${b.connect.keyLabel.toLowerCase()} from the routine and paste them here. Never put the key in a chat.`,
+      form("runner", (f) => ({ bot: b.id, url: val(f, "url"), key: val(f, "key") }), "Saved. Test it next.", field(b.connect.urlLabel, { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.connect.keyLabel, { name: "key", type: "password", required: true, autocomplete: "off" }), el("div", { class: "bar" }, el("button", { class: b.linked ? "btn" : "btn pri" }, b.linked ? "Replace" : "Save"), b.linked && el("button", { class: "btn", type: "button", onclick: change("runner-drop", { bot: b.id }, "Disconnected") }, "Disconnect"))));
     const guide = {
-      duet: () => el("p", {}, "Nothing to set up. Duet’s schedules come in with Claude’s list. To change one, ask Duet."),
-      "grok-bot": (b) => [el("ol", { class: "steps" }, step("In the Grok bot you want to see, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")), step("Then send it this.", T["grok-bot"].report)), el("p", { class: "m s" }, "Schedules belong to each Grok bot, so do this in every bot you want to see.")],
-      muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Then send it this.", T.muse.report)),
+      duet: (b) => el("ol", { class: "steps" }, step("Duet already uses Claude’s connector. Send it this, so it checks in twice a day.", T.duet.work, link(b.home, "Open Duet")), prove(b)),
+      "grok-bot": (b) => [el("ol", { class: "steps" }, step("In the Grok bot you want to see, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")), step("Send it this, so its schedules show here.", T["grok-bot"].report), step("In one bot, send this. It makes the routine this app will wake.", T["grok-bot"].work), paste(b), prove(b)), el("p", { class: "m s" }, "Schedules belong to each Grok bot, so do steps 1 and 2 in every bot you want to see.")],
+      muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };
-    const c = S.runner, test = S.jobRuns.find((r) => !r.job);
+    const C = B("claude"), c = C.linked && C, test = S.jobRuns.find((r) => !r.job && r.bot === "claude");
     const claude = () => [
       c && el("div", { class: "bar", style: "margin-bottom:12px" }, el("span", {}, dot(c.tested ? "green" : "amber"), c.tested ? "Ready" : "Not tested yet"), el("button", { class: c.tested ? "btn" : "btn pri", onclick: change("runner-test", {}, "Test started. It takes a few minutes.") }, c.tested ? "Test again" : "Test it"), el("button", { class: "btn", onclick: change("runner-drop", {}, "Disconnected") }, "Disconnect")),
       test && runRow(test),
@@ -202,7 +220,7 @@ const V = {
           el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token")), el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick your agents repo, then give Contents read-only access."))),
       el("section", { id: "connector" }, el("h2", {}, "Connector"), el("p", { class: "m s" }, S.bridged ? `Last used ${when(S.bridged)}.` : "Lets your bots report their runs and schedules. In Claude, add a custom connector with this address, then sign in with your Control Center password."), el("pre", { style: "margin:12px 0" }, mcp), el("div", { class: "bar" }, copy(mcp, "Copy address"), link("https://claude.ai/customize/connectors", "Open Claude’s connectors"))),
       el("section", { id: "claude" }, el("h2", {}, "Claude"), el("p", { class: "m s", style: "margin-bottom:12px" }, "This app starts Claude through one saved task, and Claude reports back through the connector. That one task and token cover every job. Runs count toward your plan. Keep usage credits off in Claude so you never pay extra."), claude()),
-      el("section", {}, el("h2", {}, "Other bots"), S.bots.filter((b) => b.id !== "claude").map((b) => fold("bot-" + b.id, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(b.seen || has(b.id) ? "green" : ""), b.name), el("span", { class: "m s" }, b.seen ? `Last connected ${when(b.seen)}` : has(b.id) ? "Schedules showing" : "Not set up")),
+      el("section", {}, el("h2", {}, "Other bots"), S.bots.filter((b) => b.id !== "claude").map((b) => fold("bot-" + b.id, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(b.tested ? "green" : b.seen || has(b.id) ? "amber" : ""), b.name), el("span", { class: "m s" }, b.tested && !b.seen ? "Ready" : b.seen ? `${b.tested ? "Ready. Last" : "Last"} connected ${when(b.seen)}` : has(b.id) ? "Schedules showing" : "Not set up")),
         el("div", { class: "in", style: "padding-left:0" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
         fold("add-bot", el("h3", { class: "m" }, "Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("button", { class: "btn pri" }, "Add")))),
       el("section", {}, el("h2", {}, "Backup"), el("p", { class: "m s", style: "margin-bottom:12px" }, "Your jobs, problems and run history. It has no keys or tokens. Restoring adds what is missing and never replaces what is here."), el("div", { class: "bar" }, el("a", { class: "btn", href: "/api/backup", download: "" }, "Download backup"), el("button", { class: "btn", onclick: () => file.click() }, "Restore"), file)),
@@ -252,7 +270,7 @@ function find() {
   if (!t && !cat) { hits = []; return $("res").classList.remove("on"); }
   const agent = (a) => { go("agents"); const d = $("agent-" + a); if (d) { d.open = true; d.scrollIntoView(); } };
   const all = {
-    Schedules: () => [...S.jobs.map((j) => [j.name, "Claude", () => { who = ""; open.add("job-" + j.id); go("schedules"); $("job-" + j.id)?.scrollIntoView(); }]), ...S.routines.map((r) => [r.name, name(r.bot), () => { who = ""; open.add("r-" + r.id); go("schedules"); $("r-" + r.id)?.scrollIntoView(); }])],
+    Schedules: () => [...S.jobs.map((j) => [j.name, name(j.bot), () => { who = ""; open.add("job-" + j.id); go("schedules"); $("job-" + j.id)?.scrollIntoView(); }]), ...S.routines.map((r) => [r.name, name(r.bot), () => { who = ""; open.add("r-" + r.id); go("schedules"); $("r-" + r.id)?.scrollIntoView(); }])],
     Queue: () => S.queue.map((i) => [i.title, i.agent, () => { Object.assign(q, { text: i.title, agent: "", rag: i.hidden ? "hidden" : "" }); go("queue"); }]),
     Agents: () => S.agents.map((a) => [a.name, name(a.bot), () => agent(a.name)]),
     Files: () => S.agents.flatMap((a) => a.reads.map((r) => [r.name, a.name, () => agent(a.name)])),
