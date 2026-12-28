@@ -34,7 +34,7 @@ It may also hold `decisions`: the owner's answers to items in your agents' queue
 Do them in order. Each one ends with proof. Stop and ask the owner when a step needs something only they can do.
 
 ### 1. Connect
-Follow your setup steps in the app, under Settings, Other bots. Ask the owner to press **Test it**, then collect the test with `get_work` and finish it with `log_run`.
+Follow your setup steps in the app, under Settings, Bots. Ask the owner to press **Test it**, then collect the test with `get_work` and finish it with `log_run`.
 
 Proof: the app shows you as Ready.
 

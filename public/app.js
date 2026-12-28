@@ -119,17 +119,19 @@ function jobRow(j) {
     fold("edit-" + j.id, el("h3", { class: "m" }, "Edit"), jobForm(j)))), model, flip);
 }
 
+/** Opens Settings at one part. */
+const setup = (id) => { open.add(id); go("settings"); $(id)?.scrollIntoView({ behavior: "smooth" }); };
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const iphone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 const V = {
   overview() {
     const fix = S.findings.filter((f) => f.level === "fix"), rest = S.findings.length - fix.length, waiting = S.queue.filter((i) => !i.hidden);
-    const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "claude"], ["Turn on phone notifications", S.phones, "alerts"]];
+    const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length;
     const out = [head(!S.repo ? "Welcome" : fix.length ? `${n(fix.length, "thing")} to fix` : "Nothing is broken", S.repo && `${n(waiting.length, "item")} waiting for you, ${waiting.filter((i) => i.rag === "red").length} urgent. Read ${when(S.scanned)}.`,
       S.repo && el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh"))];
-    if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.map(([t, ok, id]) => el("li", {}, el("span", { class: ok ? "done" : "" }, t), !ok && el("button", { class: "btn", onclick: () => { go("settings"); $(id)?.scrollIntoView({ behavior: "smooth" }); } }, "Set up"))))));
+    if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.map(([t, ok, id]) => el("li", {}, el("span", { class: ok ? "done" : "" }, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     out.push(...fix.map(finding));
     if (rest) out.push(el("button", { class: "btn", style: "margin-top:12px", onclick: () => go("health") }, `See ${rest} more to look at`));
     const now = S.jobRuns.filter((r) => r.job && r.status === "started" && Date.now() - Date.parse(r.at) < 108e5);
@@ -147,7 +149,7 @@ const V = {
     const out = [head("Schedules", "Switch jobs on or off, run them now, or change who runs them."), el("div", { class: "tabs filter" }, [["", "All"], ...S.bots.filter((b) => used.has(b.id)).map((b) => [b.id, b.name])].map(([id, t]) => el("button", { class: "pick", "aria-pressed": String(who === id), onclick: () => { who = id; go("schedules"); } }, t)))];
     {
       out.push(el("h2", {}, "Run by this app"));
-      if (!who && !ready().length) out.push(el("div", { class: "todo", style: "margin-bottom:12px" }, el("p", {}, "Connect Claude before you switch a job on."), el("button", { class: "btn", style: "margin-top:12px", onclick: () => { go("settings"); $("claude").scrollIntoView(); } }, "Connect Claude")));
+      if (!who && !ready().length) out.push(el("div", { class: "todo", style: "margin-bottom:12px" }, el("p", {}, "Connect Claude before you switch a job on."), el("button", { class: "btn", style: "margin-top:12px", onclick: () => setup("bot-claude") }, "Connect Claude")));
       out.push(...S.jobs.filter((j) => !who || j.bot === who).map(jobRow), fold("new-job", el("h3", { class: "m" }, S.jobs.length ? "Add a job" : "Add your first job"), jobForm()));
     }
     if (others.length || noted.length) out.push(el("h2", {}, "Run by the bots themselves"), el("p", { class: "m s", style: "margin-bottom:8px" }, "The bot keeps these schedules. Changes you make here are sent to it, and it reports back. Claude’s have to be moved here first."));
@@ -199,8 +201,11 @@ const V = {
   },
 
   settings() {
-    const val = (f, k) => f.elements[k].value, form = (path, build, done, ...kids) => { const f = el("form", { class: "in", style: "padding-left:0", onsubmit: (e) => act(async () => { await api(path, build(f)); await load(); }, done)(e) }, ...kids); return f; };
+    const val = (f, k) => f.elements[k].value, form = (path, build, done, ...kids) => { const f = el("form", { class: "in", onsubmit: (e) => act(async () => { await api(path, build(f)); await load(); }, done)(e) }, ...kids); return f; };
     const mcp = location.origin + "/mcp", A = { replies: "When a job finishes", problems: "When something breaks or needs your OK", queue: "When something urgent joins the queue" };
+    /** Related settings share one box. Each setting is a line: what it is, its value, what you can do. */
+    const box = (id, title, sub, ...lines) => el("section", { id, class: "box" }, el("header", {}, el("h2", {}, title), sub && el("p", { class: "m s" }, sub)), lines);
+    const line = (label, value, ...more) => el("div", { class: "line" }, el("span", { class: "lab" }, label), el("div", { class: "val" }, value), el("div", { class: "do" }, more));
     const step = (t, text, ...more) => el("li", {}, t, text && el("pre", { style: "margin:8px 0" }, text.replace("{url}", mcp)), el("div", { class: "bar", style: "margin:8px 0" }, text && copy(text.replace("{url}", mcp), "Copy message"), more));
     /** A key is shown once, right here, and never again. */
     const keyPart = (b) => {
@@ -208,7 +213,7 @@ const V = {
         if (b.hasKey && !confirm(`Replace ${b.name}’s key? The old one stops working right away.`)) return;
         const { key } = await api("key", { id: b.id });
         b.hasKey = true;
-        box.replaceChildren(el("pre", { style: "margin-bottom:8px" }, key), el("div", { class: "bar" }, copy(key, "Copy key"), el("span", { class: "m s" }, `Shown once. Paste it only into ${b.name}’s secure prompt.`)));
+        box.replaceChildren(el("pre", { class: "once", style: "margin-bottom:8px" }, key), el("div", { class: "bar" }, copy(key, "Copy key"), el("span", { class: "m s" }, `Shown once. Paste it only into ${b.name}’s secure prompt.`)));
       }) }, b.hasKey ? "Replace key" : "Make a key"), b.hasKey && el("span", { class: "m s" }, "A key is active."), b.hasKey && el("button", { class: "btn", type: "button", onclick: act(async () => { await api("key-drop", { id: b.id }); b.hasKey = false; idle(); }, "Key removed") }, "Remove key")));
       idle(); return box;
     };
@@ -219,18 +224,20 @@ const V = {
       form("runner", (f) => ({ bot: b.id, url: val(f, "url"), key: val(f, "key") }), "Saved. Test it next.", field(b.connect.urlLabel, { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.connect.keyLabel, { name: "key", type: "password", required: true, autocomplete: "off" }), el("div", { class: "bar" }, el("button", { class: b.linked ? "btn" : "btn pri" }, b.linked ? "Replace" : "Save"), b.linked && el("button", { class: "btn", type: "button", onclick: change("runner-drop", { bot: b.id }, "Disconnected") }, "Disconnect"))));
     const guide = {
       duet: (b) => {
-        const c = S.hub, on = c.state === "listening", t = c.test;
+        const c = S.hub, t = c.test, on = c.state === "listening", late = t?.status === "queued" && !on;
         return [el("p", { class: "m s" }, "Everything, Duet’s main channel, listens for you and passes each request to the channel that does the work."), el("ol", { class: "steps" },
           step("Send this in Duet, in Everything.", c.message, link(b.home, "Open Duet")),
-          el("li", {}, "Test it. Nothing real happens. Duet should wake up and answer.", el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: c.tested ? "btn" : "btn pri", type: "button", disabled: !on, onclick: change("channel-test", { name: c.name }, "Sent. It should wake within a minute.") }, c.tested ? "Test again" : "Wake it up"), el("span", { class: "m s" }, dot(on ? (c.tested ? "green" : "amber") : c.state ? "red" : ""), on ? (c.tested ? "Listening" : "Listening, not tested") : { stopped: "Stopped listening. Send the message again", "can't wait": "Duet can’t listen yet" }[c.state] ?? "Not heard from yet", c.seen && `. Last heard ${when(c.seen)}`)),
-            t && el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[t.status] ?? "amber"), { queued: "Waiting for Duet to pick it up", started: "Picked up. Waiting for its answer", ok: "It woke up and answered", failed: `Didn’t work: ${t.result}`, waiting: t.result }[t.status])))];
+          el("li", {}, "Wake it up. Nothing real happens. Duet should answer within a minute.", el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: c.tested ? "btn" : "btn pri", type: "button", onclick: change("channel-test", { name: c.name }, on ? "Sent. It should wake within a minute." : "Saved. It runs when Everything connects.") }, c.tested ? "Test again" : "Wake it up")),
+            el("p", { class: "s" }, dot(on ? "green" : c.state ? "red" : ""), on ? "Everything is listening." : { stopped: "Everything stopped listening. Send the message in step 1 again.", "can't wait": "Everything connected, but it can’t stay connected. Tell Claude in your build chat." }[c.state] ?? "Everything hasn’t connected yet. Send the message in step 1 first.", c.seen && el("span", { class: "m" }, ` Last heard ${when(c.seen)}.`)),
+            t && el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[t.status] ?? "amber"), late ? "The test is saved. It runs as soon as Everything connects." : { queued: "Waiting for Duet to pick it up.", started: "Picked up. Waiting for its answer.", ok: "It woke up and answered.", failed: `Didn’t work: ${t.result}`, waiting: t.result }[t.status])))];
       },
       "grok-bot": (b) => [el("ol", { class: "steps" }, step("In the Grok bot you want to see, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")), step("Send it this, so its schedules show here.", T["grok-bot"].report), step("In one bot, send this. It makes the routine this app will wake.", T["grok-bot"].work), paste(b), prove(b)), el("p", { class: "m s" }, "Schedules belong to each Grok bot, so do steps 1 and 2 in every bot you want to see.")],
       muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };
     const C = B("claude"), c = C.linked && C, test = S.jobRuns.find((r) => !r.job && r.bot === "claude");
-    const claude = () => [
-      c && el("div", { class: "bar", style: "margin-bottom:12px" }, el("span", {}, dot(c.tested ? "green" : "amber"), c.tested ? "Ready" : "Not tested yet"), el("button", { class: c.tested ? "btn" : "btn pri", onclick: change("runner-test", {}, "Test started. It takes a few minutes.") }, c.tested ? "Test again" : "Test it"), el("button", { class: "btn", onclick: change("runner-drop", {}, "Disconnected") }, "Disconnect")),
+    guide.claude = () => [
+      el("p", { class: "m s" }, "This app starts Claude through one saved task, which covers every job. Runs count toward your plan. Keep usage credits off in Claude so you never pay extra."),
+      c && el("div", { class: "bar" }, el("button", { class: c.tested ? "btn" : "btn pri", onclick: change("runner-test", {}, "Test started. It takes a few minutes.") }, c.tested ? "Test again" : "Test it"), el("button", { class: "btn", onclick: change("runner-drop", {}, "Disconnected") }, "Disconnect")),
       test && runRow(test),
       fold("claude-setup", el("h3", { class: "m" }, c ? "Setup steps" : "Set up"), form("runner", (f) => ({ url: val(f, "url"), key: val(f, "key") }), "Saved. Test it next.",
         el("ol", { class: "steps" }, el("li", {}, "Copy the instructions and open Claude’s scheduled tasks.", el("div", { class: "bar", style: "margin:8px 0" }, copy(S.runnerPrompt, "Copy instructions"), link("https://claude.ai/code/routines", "Open scheduled tasks"))),
@@ -239,6 +246,11 @@ const V = {
         c && el("p", { class: "m s", style: "margin-top:12px" }, "Already connected. Fill these in only if you made a new token or a different task. It replaces the current one."),
         field("Fire URL", { name: "url", type: "url", required: true, autocomplete: "off" }), field("Token", { name: "key", type: "password", required: true, autocomplete: "off" }), el("div", { class: "bar" }, el("button", { class: c ? "btn" : "btn pri" }, c ? "Replace" : "Save")))),
     ];
+    /** One line on where each bot stands. */
+    const status = (b) => {
+      if (b.id === "duet") { const h = S.hub; return h.state === "listening" ? (h.tested ? ["green", "Listening"] : ["amber", "Listening, not tested"]) : h.state === "stopped" ? ["red", "Stopped listening"] : h.state ? ["red", "Can’t stay connected"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"]; }
+      return b.tested ? ["green", "Ready"] : b.linked ? ["amber", "Not tested"] : b.seen ? ["amber", "Connected, not tested"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"];
+    };
     const file = el("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: act(async () => {
       const f = file.files[0]; file.value = "";
       if (!f) return;
@@ -246,22 +258,25 @@ const V = {
       const r = await api("restore", d); await load(); say(`Added ${n(r.jobs, "job")} and ${n(r.breaks, "problem")}. Jobs start switched off.`);
     }) });
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
-      el("section", { id: "repo" }, el("h2", {}, "Your repos"), el("p", { class: "m s" }, S.repo ? `Reading ${S.repo}${S.queueRepo ? ` and ${S.queueRepo}` : ""} every 30 minutes.` : "Where your agents’ instructions and tasks live. They are only ever read."),
-        form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
-          el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token")), el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."))),
-      el("section", { id: "connector" }, el("h2", {}, "Connector"), el("p", { class: "m s" }, S.bridged ? `Last used ${when(S.bridged)}.` : "Lets your bots report their runs and schedules. In Claude, add a custom connector with this address, then sign in with your Control Center password."), el("pre", { style: "margin:12px 0" }, mcp), el("div", { class: "bar" }, copy(mcp, "Copy address"), link("https://claude.ai/customize/connectors", "Open Claude’s connectors"))),
-      el("section", { id: "claude" }, el("h2", {}, "Claude"), el("p", { class: "m s", style: "margin-bottom:12px" }, "This app starts Claude through one saved task, and Claude reports back through the connector. That one task and token cover every job. Runs count toward your plan. Keep usage credits off in Claude so you never pay extra."), claude()),
-      el("section", {}, el("h2", {}, "Other bots"), S.bots.filter((b) => b.id !== "claude").map((b) => fold("bot-" + b.id, el("div", { class: "row", style: "grid-template-columns:1fr auto!important" }, el("h3", {}, dot(b.tested || (b.id === "duet" && S.hub.tested && S.hub.state === "listening") ? "green" : b.seen || has(b.id) ? "amber" : ""), b.name), el("span", { class: "m s" }, b.tested && !b.seen ? "Ready" : b.seen ? `${b.tested ? "Ready. Last" : "Last"} connected ${when(b.seen)}` : has(b.id) ? "Schedules showing" : "Not set up")),
-        el("div", { class: "in", style: "padding-left:0" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
-        fold("add-bot", el("h3", { class: "m" }, "Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("button", { class: "btn pri" }, "Add")))),
-      el("section", {}, el("h2", {}, "Backup"), el("p", { class: "m s", style: "margin-bottom:12px" }, "Your jobs, problems and run history. It has no keys or tokens. Restoring adds what is missing and never replaces what is here."), el("div", { class: "bar" }, el("a", { class: "btn", href: "/api/backup", download: "" }, "Download backup"), el("button", { class: "btn", onclick: () => file.click() }, "Restore"), file)),
-      el("section", { id: "alerts" }, el("h2", {}, "Notifications"), phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "set" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
+      box("bots", "Bots", "Every bot this app works with. Open one to connect or test it.",
+        S.bots.map((b) => fold("bot-" + b.id, line(b.name, (([c, t]) => el("span", {}, dot(c), t))(status(b)), el("span", { class: "m s seen" }, b.seen && `Last connected ${when(b.seen)}`)),
+          el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
+        fold("add-bot", line("Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Add"))))),
+      box("repo", "Repos", "Where your agents’ instructions and tasks live. They are only ever read.",
+        S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh"))],
+        fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
+          el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
+      box("connector", "Connector", "One address for every bot. They use it to collect work and report back.",
+        line("Address", mcp, copy(mcp, "Copy address")), line("Sign-in", "Your Control Center password, or a key for bots that need one"), line("Last used", S.bridged ? when(S.bridged) : "Never", link("https://claude.ai/customize/connectors", "Open in Claude"))),
+      box("alerts", "Notifications", "", line("This device", phonePart()), Object.entries(A).map(([k, t]) => el("div", { class: "line flip" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
+      box("backup", "Backup", "Your jobs, problems and run history, without keys or tokens.",
+        line("Download", "Save a copy to this device", el("a", { class: "btn", href: "/api/backup", download: "" }, "Download")), line("Restore", "Adds what is missing. Never replaces what is here", el("button", { class: "btn", onclick: () => file.click() }, "Restore")), file),
     ];
   },
 };
 
 function phonePart() {
-  const box = el("div", { style: "margin-bottom:14px" });
+  const box = el("div");
   if (iphone && !installed) { box.append(el("p", {}, "First add this app to your Home Screen: tap Share, then Add to Home Screen. Open it from there and come back to this page.")); return box; }
   if (!("PushManager" in window) || !("serviceWorker" in navigator)) { box.append(el("p", { class: "m" }, "This browser can’t show notifications.")); return box; }
   (async () => {
@@ -325,7 +340,7 @@ function go(to) {
   history.replaceState(null, "", "#" + view);
   // While something is running, keep the page fresh, but never while you are typing.
   const busy = (x) => x && ["queued", "started"].includes(x.status) && Date.now() - Date.parse(x.at) < 36e5;
-  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.queue.some((i) => busy(i.answer)) || S.changes.some(busy) || S.asks.some(busy) || busy(S.hub.test)) poll = setTimeout(function tick() { if (document.hidden || on || document.activeElement?.matches("input,textarea,select") || document.querySelector(".form")?.offsetParent || [...document.querySelectorAll("textarea")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
+  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.queue.some((i) => busy(i.answer)) || S.changes.some(busy) || S.asks.some(busy) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || on || document.activeElement?.matches("input,textarea,select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("textarea,main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {
   clearTimeout(poll); S = null; $nav.hidden = true;

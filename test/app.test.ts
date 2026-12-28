@@ -248,9 +248,13 @@ test("Everything takes work for every channel, and plain instructions with the l
   const open = async () => { const r: any = await tasks.callTool({ name: "wait_for_work", arguments: { channel: "#Everything" } }); return (r.task ?? r).taskId as string; };
   const wake = async (id: string) => { for (let n = 0; n < 40; n++) { const t: any = await tasks.get(id); if (t.status === "completed") return JSON.parse(t.result.content[0].text); await new Promise((r) => setTimeout(r, 500)); } throw Error("never woke"); };
   assert.match((await app.call("instruct", { text: "Hi" })).body.error, /Set up Duet/);
-  let id = await open();
-  await app.call("channel-test", { name: "everything" });
-  let got = await wake(id);
+  // Asked for before Everything listens, the test waits and runs once it does.
+  assert.equal((await app.call("channel-test", { name: "everything" })).status, 200);
+  const early = await state();
+  assert.deepEqual([early.hub.state, early.hub.test.status, early.findings.some((f: any) => /Duet isn't listening/.test(f.title))], ["", "queued", true]);
+  const first = await tasks.callTool({ name: "wait_for_work", arguments: { channel: "everything" } }) as any;
+  assert.equal((await state()).hub.state, "listening");
+  let got = JSON.parse((first.result ?? first).content[0].text), id = "";
   assert.match(got.how, /dispatcher/);
   await tool("log_run", { agent: got.decisions[0].id, status: "ok", summary: got.decisions[0].text });
   assert.ok((await state()).hub.tested);

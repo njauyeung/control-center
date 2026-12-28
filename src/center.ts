@@ -221,6 +221,8 @@ export class Center extends DurableObject<Env> {
       if (last?.ran_on && last.model && !last.ran_on.toLowerCase().includes(last.model)) out.push({ level: "look", title: `${x.name} ran on a different model`, detail: `You picked ${title(last.model)}. It says it ran on ${last.ran_on}.` });
       if (last?.status === "missed") out.push({ level: "look", title: `${x.name} missed its last run`, detail: "This app was unreachable when it was due. Run it now if you still need it." });
     }
+    const hub = this.ear(HUB);
+    if (hub.state !== "listening" && (hub.state || hub.test?.status === "queued")) out.push({ level: hub.tested ? "fix" : "look", title: "Duet isn't listening", detail: `${hub.state === "can't wait" ? "Everything connected, but it can't stay connected" : hub.state ? "Everything stopped listening" : "Everything hasn't connected yet"}${hub.seen ? ` (${hub.seen})` : ""}. Send it the message in Settings, under Duet.` });
     // Jobs here count as live schedules, so an agent that runs as one isn't reported as missing.
     const here: Routine[] = jobs.map((x) => ({ id: x.id, bot: x.bot, name: x.name, schedule: "", enabled: true, nextRun: "", lastRun: "", lastStatus: "", apps: [], prompt: "" }));
     out.push(...findings(s, [...outside, ...here], this.get<string>("routines-seen") ?? ""));
@@ -502,10 +504,10 @@ export class Center extends DurableObject<Env> {
     });
   }
   undecide(id: string) { this.sql("delete from decisions where id = ? and status = 'queued'", id); }
+  /** A test can be asked for before the channel listens. It is handed over as soon as it does. */
   async testChannel(name: string): Promise<Result<null>> {
     return this.wrap(() => {
       if (name !== HUB && !this.channels().some((c) => c.name === name)) throw new UserError("That channel isn't in your agents repo.");
-      if (this.one("select state from channels where name = ?", name)?.state !== "listening") throw new UserError(`${name} isn't listening yet. Send it its message first.`);
       this.sql("delete from decisions where agent = ? and action = 'test'", name);
       this.sql("insert into decisions values(?,'duet',?,'','Wake-up test','test',?,'','','',?,'queued','')", crypto.randomUUID().slice(0, 8), name, crypto.randomUUID().slice(0, 6), now());
       return null;
@@ -515,6 +517,7 @@ export class Center extends DurableObject<Env> {
     const d = this.one("select * from decisions where id = ?", id)!;
     if (d.action === "test") {
       if (status === "ok" && !result.includes(d.text)) [status, result] = ["failed", "It answered, but without the code it was sent."];
+      if (status === "ok" && this.one("select state from channels where name = ?", d.agent)?.state === "can't wait") [status, result] = ["failed", "It answered, but it can't stay connected, so it won't wake up by itself."];
       if (status === "ok") this.sql("update channels set tested = ? where name = ?", now(), d.agent);
     }
     this.sql("update decisions set status = ?, result = ? where id = ?", status, short(result, 1000), id);

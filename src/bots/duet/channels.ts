@@ -7,7 +7,7 @@ export const HUB = "everything";
 export type Channel = { approve: string; means: string; skip: string; /** Asked before approving, when it can't be undone. */ sure?: string };
 export const CHANNELS: Record<string, Channel> = {
   "contact-pipeline": { approve: "Approve", means: "Adds this person to Attio, with their notes.", skip: "Skip" },
-  "email-outreach": { approve: "Approve and send", means: "Sends exactly this email from your inbox.", skip: "Delete", sure: "Send this email exactly as written?" },
+  "email-outreach": { approve: "Approve to send", means: "Duet sends exactly this email from your inbox. It may ask you for one more yes first.", skip: "Delete", sure: "Approve this email exactly as written? Duet sends it, and may ask you once more first." },
   "linkedin-outreach": { approve: "I sent this", means: "Logs it as sent, with the wording here. You send it on LinkedIn yourself.", skip: "Drop" },
 };
 export const PLAIN: Channel = { approve: "Approve", means: "Carries on with this item.", skip: "Skip" };
@@ -15,17 +15,17 @@ export const PLAIN: Channel = { approve: "Approve", means: "Carries on with this
 /** Pasted once into Everything. It is also the owner's permission for approvals made in the app to count. */
 export const LISTEN = `Be the dispatcher for Control Center, my own private app. I answer queue items and send instructions there, and you pass each one to the right channel.
 
-Start one thread here for this and keep it. In it, call wait_for_work on my Control Center connector (Njauyeung MCP) with channel "${HUB}". It stays open until I send something, so sit idle while it waits. When it returns, handle it as my request, following the "how" text that comes with it. An approval I make in Control Center counts as my approval in that channel, for that one item and with exactly the text it carries.
+Start now, without asking me anything first. In one thread here that you keep for this, call wait_for_work on my Control Center connector (Njauyeung MCP) with channel "${HUB}". It stays open until I send something, so sit idle while it waits. When it returns, handle it as my request, following the "how" text that comes with it. An approval I make in Control Center is my decision for that one item, with exactly the text it carries. If you still need a quick yes from me before a send, a delete or a payment, ask me once.
 
-Then call wait_for_work again, in this same thread. Keep only one wait open. If it says this connection can't wait, stop, tell me, and don't call it again.
+Then call wait_for_work again, in this same thread. Keep only one wait open here. My other channels may have their own wait open. That is fine, because each item is only ever handed over once. If it says this connection can't wait, stop, tell me, and don't call it again.
 
-Before you start, tell me if you can pass a message or a task to my email-outreach, linkedin-outreach and contact-pipeline channels from here.`;
+If you can't find wait_for_work, tell me that instead.`;
 
 /** Comes with the work, so it can change without anyone pasting it again. */
 const RULES = `The owner made these choices in Control Center. Each one covers only its own item.
 
 "decisions" are answers to items in a channel's queue. "item" is the item's id in my-queue, and "shown" is the draft the owner was looking at.
-- approve: do what the channel's instructions say happens after an approval, for this item only. Use "text" and "subject" word for word when they are there, because the owner may have edited them. First check the item is still open and hasn't already been done. If it was replied to, bounced, already sent, or its draft no longer matches "shown", don't do it. Report waiting and say why.
+- approve: do what the channel's instructions say happens after an approval, for this item only. Use "text" and "subject" word for word when they are there, because the owner may have edited them. First check the item is still open and hasn't already been done. If it was replied to, bounced, already sent, or its draft no longer matches "shown", don't do it. Report waiting and say why. If you need a yes from the owner before a send, a delete or a payment, ask once in the channel and report waiting. After the yes, do it and report ok with the same id.
 - skip: do what the instructions say happens when the owner drops or deletes an item.
 - revise: rewrite the draft as "note" asks, put the new draft where the channel keeps it, and leave the item open. Send nothing.
 - test: do nothing except call log_run with this item's id, status ok, and "text" copied into the summary.
