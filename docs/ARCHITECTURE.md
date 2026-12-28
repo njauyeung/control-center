@@ -3,7 +3,7 @@
 ```
 phone or browser ──> worker.ts ──> center.ts ──> bots/<bot>/ ──> Claude
                         ^              │  ├────> push.ts ──> phone notification
-bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents repo on GitHub
+bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents and queue repos on GitHub
                                     SQLite
 ```
 
@@ -20,7 +20,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 1. **Vendor details stay in that bot's folder in `src/bots/`.** When a vendor changes something, nothing else has to.
 2. **Use official routes only.** No copied cookies or private web addresses. Those break often and can put an account at risk.
 3. **Never call a paid AI API.**
-4. **Files are the source of truth for agents.** The app reads the repo and never writes to it.
+4. **Files are the source of truth for agents and tasks.** The app reads the repos and never writes to them.
 5. **Bots report and suggest. Only the owner starts things.** No connector tool can turn a job on or start one.
 6. **Keys go in, never out.** The page only learns whether a bot is connected.
 7. **Private things stay out of this repo**, so it can be shared.

@@ -5,7 +5,7 @@ import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.
 import { HOW, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
-import { type Finding, findings, type Routine, type Scan, scan, schedule } from "./scan.ts";
+import { type Finding, findings, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
 import { untar } from "./tar.ts";
 
 export interface Env {
@@ -124,26 +124,43 @@ export class Center extends DurableObject<Env> {
     return b;
   }
 
-  async connectRepo(repo: string, token: string): Promise<Result<null>> {
+  /** Tasks can live in the agents repo or in a repo of their own. Until one is chosen, look for my-queue next to the agents repo. */
+  private repos() {
+    const r = this.get<{ repo: string; token: string; queue?: string }>("repo");
+    return r && { ...r, queue: r.queue ?? `${r.repo.split("/")[0]}/my-queue` };
+  }
+  async connectRepo(repo: string, token: string, queue: string): Promise<Result<null>> {
     return this.wrap(async () => {
-      repo = repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/(\.git)?\/?$/, "");
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new UserError("Write the repo as owner/name, for example me/my-agents.");
+      [repo, queue] = [repo, queue].map((x) => x.trim().replace(/^https:\/\/github\.com\//, "").replace(/(\.git)?\/?$/, ""));
+      if (![repo, queue || repo].every((x) => /^[\w.-]+\/[\w.-]+$/.test(x))) throw new UserError("Write each repo as owner/name, for example me/my-agents.");
       token = token.trim() || (this.get<{ token: string }>("repo")?.token ?? "");
       if (!token) throw new UserError("Paste a GitHub token that can read the repo.");
+      if (queue) await this.readQueue(queue, token);
+      else this.set("queues", null);
+      this.set("queue-error", null);
       await this.readRepo(repo, token);
-      this.set("repo", { repo, token });
+      this.set("repo", { repo, token, queue });
       return null;
     });
   }
 
-  private async readRepo(repo: string, token: string) {
+  private async download(repo: string, token: string) {
     const res = await fetch(`https://api.github.com/repos/${repo}/tarball`, {
       headers: { Authorization: `Bearer ${token}`, "User-Agent": "control-center", Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(30_000),
     }).catch(() => { throw new UserError("GitHub didn't answer. Try again in a minute."); });
     if (res.status === 401) throw new UserError("GitHub refused that token. It may have expired.");
     if (res.status === 403 || res.status === 404) throw new UserError(`That token can't read ${repo}. Give it read access to the repo's Contents.`);
     if (!res.ok || !res.body) throw new UserError(`GitHub had a problem (${res.status}). Try again in a minute.`);
-    const next = scan(await untar(res.body), this.bots(), FALLBACK_BOT, repo);
+    return untar(res.body);
+  }
+  /** The last good copy is kept, so a failed read shows old tasks and a warning instead of an empty queue. */
+  private async readQueue(repo: string, token: string) {
+    const q = readQueues(await this.download(repo, token));
+    if (!q.folders.length) throw new UserError(`${repo} has no queues/<agent>/ folders, so there are no tasks to show.`);
+    this.set("queues", q);
+  }
+  private async readRepo(repo: string, token: string) {
+    const q = this.get<Queues>("queues"), found = scan(await this.download(repo, token), this.bots(), FALLBACK_BOT, repo), next = q ? withQueues(found, q) : found;
     if (!next.agents.length) throw new UserError(`${repo} has no agents/<name>/instructions.md files, so there is nothing to show.`);
     const before = this.get<Scan>("scan");
     this.set("scan", next);
@@ -158,8 +175,13 @@ export class Center extends DurableObject<Env> {
 
   async refresh(): Promise<Result<null>> {
     return this.wrap(async () => {
-      const r = this.get<{ repo: string; token: string }>("repo");
+      const r = this.repos();
       if (!r) return null;
+      if (r.queue) try { await this.readQueue(r.queue, r.token); this.set("queue-error", null); } catch (e) {
+        if (!(e instanceof UserError)) throw e;
+        if (!this.get("queue-error")) await this.notify("problems", "I can't read your queue repo", e.message, "settings");
+        this.set("queue-error", e.message);
+      }
       try { await this.readRepo(r.repo, r.token); } catch (e) {
         if (!(e instanceof UserError)) throw e;
         if (!this.get("scan-error")) await this.notify("problems", "I can't read your agents repo", e.message, "settings");
@@ -184,6 +206,8 @@ export class Center extends DurableObject<Env> {
   private findings(s: Scan): Finding[] {
     const err = this.get<string>("scan-error"), jobs = this.jobs(), outside = this.outside(jobs), out: Finding[] = [];
     if (err) out.push({ level: "fix", title: "I can't read your agents repo", detail: err });
+    const noQueue = this.get<string>("queue-error");
+    if (noQueue) out.push({ level: "fix", title: "I can't read your queue repo", detail: `${noQueue} Tasks shown may be out of date.` });
     for (const b of this.breaks()) if (b.state !== "fix holding") out.push({ level: "fix", title: b.agent ? `${b.agent}: ${b.what}` : b.what, detail: b.came_back ? "The fix didn't hold." : "Not fixed yet." });
     for (const x of jobs.filter((x) => x.on)) {
       if (outside.some((r) => r.id === x.origin && r.enabled)) out.push({ level: "fix", title: `${x.name} may run twice`, detail: "It is on here and still on in Claude. Turn one of them off." });
@@ -208,7 +232,7 @@ export class Center extends DurableObject<Env> {
       changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
-      repo: this.get<{ repo: string }>("repo")?.repo ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
+      repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
     };
   }

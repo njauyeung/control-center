@@ -35,8 +35,12 @@ The app never calls a paid AI API, and refuses a paid Anthropic key if you paste
 Each agent is a folder with `agents/<name>/instructions.md`. These parts are optional:
 
 - `hooks/`, `skills/`, `tools/`, `data/`: used to sort what an agent reads
-- `data/queue/*.json`: one file per open item, with `title`, `rag` (`red`, `amber` or `green`), `rag_reason`, `action`, `added`, `link` and `draft`
+- `data/queue/*.json`: one file per open item, unless your tasks have a repo of their own (below). Each has `title`, `rag` (`red`, `amber` or `green`), `rag_reason`, `action`, `added`, `link` and `draft`
 - A table in the repo's README with the columns Folder, Channel, What it does and Runs
+
+## Your queue repo
+
+Tasks can live in a repo of their own, so bots can update tasks without being able to edit agents. Name it `my-queue` next to your agents repo, or choose another in Settings. It has one folder per agent, `queues/<agent>/*.json`, with the same item fields as above. An agent with a folder there is read only from there. Your GitHub token needs read access to both repos.
 
 ## Backup
 

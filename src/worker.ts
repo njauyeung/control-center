@@ -39,7 +39,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
   else switch (path) {
     case "sign-out": await c.signOut(cookie(request)); return json({ ok: true }, 200, { "Set-Cookie": setCookie("", 0) });
     case "refresh": return out(await c.refresh());
-    case "repo": return out(await c.connectRepo(s("repo"), s("token")));
+    case "repo": return out(await c.connectRepo(s("repo"), s("token"), s("queue")));
     case "job-save": return out(await c.saveJob(d));
     case "job-move": return out(await c.moveRoutine(s("id")));
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));

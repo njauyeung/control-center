@@ -71,7 +71,7 @@ function reads(folder: string, files: Map<string, string>, text: string, own: st
 }
 
 function items(folder: string, agent: string, files: Map<string, string>): Item[] {
-  return [...files].filter(([p]) => p.startsWith(`${folder}/data/queue/`) && p.endsWith(".json")).flatMap(([p, raw]) => {
+  return [...files].filter(([p]) => p.startsWith(`${folder}/`) && p.endsWith(".json")).flatMap(([p, raw]) => {
     let d: Record<string, unknown>;
     try { d = JSON.parse(raw); } catch { return []; }
     if (!d || typeof d !== "object" || Array.isArray(d)) return [];
@@ -91,16 +91,31 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
     const folder = `agents/${name}`, row = rows[name] ?? {}, [meta, body] = front(files.get(path)!);
     const more = [...files].filter(([p]) => new RegExp(`^${escape(folder)}/(hooks|skills)/[^/]+\\.md$`).test(p)).map(([, t]) => t);
     const [r, missing] = reads(folder, files, [body, ...more].join("\n"), repo);
-    const open = items(folder, name, files);
+    const open = items(`${folder}/data/queue`, name, files);
     queue.push(...open);
     agents.push({
       name, bot: whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
       runs: row.runs ?? "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length,
     });
   }
+  return { agents, queue: urgentFirst(queue) };
+}
+
+function urgentFirst(queue: Item[]): Item[] {
   const rank: Record<string, number> = { red: 0, amber: 1, green: 2 };
-  queue.sort((a, b) => (rank[a.rag] ?? 3) - (rank[b.rag] ?? 3) || a.added.localeCompare(b.added));
-  return { agents, queue };
+  return queue.sort((a, b) => (rank[a.rag] ?? 3) - (rank[b.rag] ?? 3) || a.added.localeCompare(b.added));
+}
+
+/** A repo that holds only open items, in one folder per agent: queues/<agent>/*.json. A folder can be empty. */
+export type Queues = { folders: string[]; items: Item[] };
+export function readQueues(files: Map<string, string>): Queues {
+  const folders = [...new Set([...files.keys()].flatMap((p) => p.match(/^queues\/([^/]+)\//)?.[1] ?? []))].sort();
+  return { folders, items: folders.flatMap((f) => items(`queues/${f}`, f, files)) };
+}
+/** An agent with a folder in the queue repo is read only from there, so finished items in an old copy don't come back. */
+export function withQueues(s: Scan, q: Queues): Scan {
+  const queue = urgentFirst([...s.queue.filter((i) => !q.folders.includes(i.agent)), ...q.items]);
+  return { agents: s.agents.map((a) => ({ ...a, queue: queue.filter((i) => i.agent === a.name).length })), queue };
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

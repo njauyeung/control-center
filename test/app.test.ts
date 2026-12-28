@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { connect, PASSWORD, start } from "./local.ts";
 
-let app: Awaited<ReturnType<typeof start>>, bot: Client;
+let app: Awaited<ReturnType<typeof start>>, bot: Client, queueUp = true;
 const long = "x".repeat(110);
 
 before(async () => {
@@ -18,7 +18,14 @@ before(async () => {
   writeFileSync(join(a, "instructions.md"), "Find jobs. Read `skills/" + long + ".md`.");
   writeFileSync(join(a, "skills", long + ".md"), "A long name.");
   writeFileSync(join(a, "data/queue/1.json"), JSON.stringify({ id: "1", title: "Apply", rag: "red" }));
-  app = await start(execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, "me-agents-abc"]));
+  const q = join(dir, "me-my-queue-abc/queues");
+  for (const f of ["jobs", "handoffs"]) mkdirSync(join(q, f), { recursive: true });
+  writeFileSync(join(q, "jobs/README.md"), "Roles to apply to.");
+  writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber" }));
+  writeFileSync(join(q, "handoffs/3.json"), JSON.stringify({ id: "3", title: "For another bot", rag: "green" }));
+  const pack = (name: string) => execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, name]);
+  const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc");
+  app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : agents));
 });
 after(async () => { await bot?.close(); await app.mf.dispose(); });
 
@@ -35,6 +42,24 @@ test("reads the agents repo", async () => {
   assert.equal((await app.call("repo", { repo: "https://github.com/me/agents", token: "good" })).status, 200);
   const s = (await app.call("state")).body;
   assert.deepEqual([s.agents[0].name, s.agents[0].missing, s.queue[0].title, s.repo], ["jobs", [], "Apply", "me/agents"]);
+});
+
+test("reads tasks from their own repo, and keeps the last good copy", async () => {
+  const save = (queue: string) => app.call("repo", { repo: "me/agents", token: "", queue }), titles = (s: any) => s.queue.map((i: any) => i.title);
+  assert.equal((await save("me/my-queue")).status, 200);
+  let s = (await app.call("state")).body;
+  assert.deepEqual([titles(s), s.agents[0].queue, s.queueRepo], [["Moved", "For another bot"], 1, "me/my-queue"]);
+  queueUp = false;
+  assert.match((await save("me/my-queue")).body.error, /can't read me\/my-queue/);
+  assert.equal((await app.call("refresh", {})).status, 200);
+  s = (await app.call("state")).body;
+  assert.deepEqual(titles(s), ["Moved", "For another bot"]);
+  assert.ok(s.findings.some((f: any) => f.title === "I can't read your queue repo"));
+  queueUp = true;
+  await app.call("refresh", {});
+  assert.ok(!(await app.call("state")).body.findings.some((f: any) => /queue repo/.test(f.title)));
+  assert.equal((await save("")).status, 200);
+  assert.deepEqual(titles((await app.call("state")).body), ["Apply"]);
 });
 
 const tool = async (name: string, args: object) => ((await bot.callTool({ name, arguments: args as any })).content as any)[0].text as string;

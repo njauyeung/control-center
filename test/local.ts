@@ -9,7 +9,7 @@ import { convertV4MiniflareOptions, Miniflare, Response as MfResponse } from "mi
 export const PASSWORD = "correct horse battery";
 export type Sent = { url: string; headers: Record<string, string>; body: string };
 
-export async function start(tarball: Buffer, password = PASSWORD, port = 0) {
+export async function start(tarball: Buffer | ((url: string) => Buffer | null), password = PASSWORD, port = 0) {
   const out = mkdtempSync(join(tmpdir(), "cc-"));
   execFileSync("npx", ["wrangler", "deploy", "--dry-run", "--outdir", out], { stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
   const sent: Sent[] = [];
@@ -21,7 +21,11 @@ export async function start(tarball: Buffer, password = PASSWORD, port = 0) {
     assets: { directory: "public", binding: "ASSETS", routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true } },
     outboundService: async (r: any) => {
       sent.push({ url: r.url, headers: Object.fromEntries(r.headers), body: await r.text() });
-      if (r.url.includes("api.github.com")) return r.headers.get("authorization") === "Bearer good" ? new MfResponse(tarball) : new MfResponse("", { status: 401 });
+      if (r.url.includes("api.github.com")) {
+        if (r.headers.get("authorization") !== "Bearer good") return new MfResponse("", { status: 401 });
+        const repo = typeof tarball === "function" ? tarball(r.url) : tarball;
+        return repo ? new MfResponse(repo) : new MfResponse("", { status: 404 });
+      }
       if (r.url.includes("api.anthropic.com")) return MfResponse.json({ type: "routine_fire", claude_code_session_url: "https://claude.ai/code/session_1" });
       return new MfResponse(null, { status: 201 });
     },
