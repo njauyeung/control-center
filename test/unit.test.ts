@@ -26,11 +26,18 @@ test("reads agents, what they use and their queue", () => {
   assert.equal(s.queue[0].draft, "");
 });
 
+test("instructions.md alone is enough for a new agent", () => {
+  const one = (head: string) => scan(new Map([["agents/new/instructions.md", `---\nname: new\n${head}\n---\nWork.`]]), BOTS, "duet", "me/agents").agents.map((a) => [a.bot, a.runs])[0];
+  assert.deepEqual(one('bot: grok-bot\nschedule: "Daily news", daily 8 AM Toronto'), ["grok-bot", '"Daily news", daily 8 AM Toronto']);
+  assert.deepEqual([one("bot: Muse"), one("bot: duet\nstatus: live (not Grok Bot)"), one("status: live")], [["muse", ""], ["duet", ""], ["duet", ""]]);
+});
+
 test("flags a schedule that exists only on paper", () => {
   const titles = (r: Routine[]) => findings(s, r, "").map((f) => f.title);
-  assert.ok(!titles([]).includes("jobs has no live schedule"));
-  assert.ok(titles([routine({})]).includes("jobs has no live schedule"));
-  assert.ok(!titles([routine({ name: "Job sweep" })]).includes("jobs has no live schedule"));
+  const paper = "The schedule for jobs isn't confirmed";
+  assert.ok(!titles([]).includes(paper));
+  assert.ok(titles([routine({})]).includes(paper));
+  assert.ok(!titles([routine({ name: "Job sweep" })]).includes(paper));
   assert.ok(titles([routine({ lastStatus: "failed" })]).includes("A did not finish its last run"));
   assert.ok(titles([routine({ apps: ["Gmail", "Attio", "Slack", "Calendly"], prompt: "write to me@gmail.com" })]).includes("A can reach 4 apps"));
 });

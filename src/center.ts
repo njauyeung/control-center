@@ -223,11 +223,12 @@ export class Center extends DurableObject<Env> {
   /** Schedules a bot hasn't reported, taken from the agents repo's README, so they can still be opened and changed. */
   private noted(s = this.snapshot()): (Routine & { noted: true })[] {
     const known = this.routines();
-    return s.agents.filter((a) => !["claude", "duet"].includes(a.bot)).flatMap((a) => {
+    const here = this.jobs().map((j) => j.name.toLowerCase());
+    return s.agents.flatMap((a) => {
       const name = a.runs.match(/"([^"]+)"/)?.[1] ?? a.name, id = `note:${a.name}`;
-      if (!a.runs || known.some((r) => r.bot === a.bot && r.name.toLowerCase() === name.toLowerCase())) return [];
+      if (!a.runs || /^on demand/i.test(a.runs) || here.includes(name.toLowerCase()) || known.some((r) => r.bot === a.bot && r.name.toLowerCase() === name.toLowerCase())) return [];
       const turned = this.one("select action from changes where routine = ? and status = 'ok' and action in ('pause', 'resume') order by at desc limit 1", id), ran = this.one("select at, status from runs where agent in (?, ?) order by id desc limit 1", a.name, name);
-      return [{ id, bot: a.bot, owner: "", name, schedule: a.runs.replace(/^.*?"[^"]+",?\s*/, "") || a.runs, enabled: turned?.action !== "pause", nextRun: "", lastRun: ran?.at ?? "", lastStatus: ran ? (ran.status === "failed" ? "failed" : "ok") : "", apps: [], prompt: "", noted: true as const }];
+      return [{ id, bot: a.bot, owner: "", name, schedule: a.runs.replace(/^.*?"[^"]+",?\s*/, "") || a.runs, enabled: turned?.action !== "pause", nextRun: "", lastRun: ran?.at ?? "", lastStatus: ran ? (ran.status === "failed" ? "failed" : "ok") : "", apps: [], prompt: "", noted: true as const, ...(a.bot === "duet" && { channel: a.name }) }];
     });
   }
   /** Claude's own scheduled tasks and this app's Claude jobs, unless a folder in the agents repo already covers them. */

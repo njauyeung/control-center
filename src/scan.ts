@@ -124,8 +124,9 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
     const open = items(`${folder}/data/queue`, name, files);
     queue.push(...open);
     agents.push({
-      name, bot: whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
-      runs: row.runs ?? "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length,
+      // instructions.md is enough on its own. Its bot: and schedule: lines win, and the README table fills in what it leaves out.
+      name, bot: bots.find((b) => [b.id, b.name.toLowerCase()].includes((meta.bot ?? "").toLowerCase()))?.id ?? whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
+      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length,
     });
   }
   return { agents, queue: urgentFirst(queue) };
@@ -185,8 +186,8 @@ export function findings(s: Scan, routines: Routine[], routinesSeen: string, now
   const cutoff = new Date(now - 7 * 864e5).toISOString().slice(0, 10);
   for (const a of s.agents) {
     if (synced.has(a.bot)) for (const [, name] of a.runs.matchAll(/"([^"]+)"/g)) if (!known.has(name.toLowerCase())) {
-      const detail = `Its README row says it runs as "${name}", but no routine has that name.`;
-      out.push(a.draft ? { level: "look", title: `${a.name} is a draft with no schedule yet`, detail } : { level: "fix", title: `${a.name} has no live schedule`, detail });
+      const detail = `Your agents repo says it runs as "${name}", but its bot hasn't reported a schedule with that name. Check that it is switched on there.`;
+      out.push({ level: "look", title: a.draft ? `${a.name} is a draft with no schedule yet` : `The schedule for ${a.name} isn't confirmed`, detail });
     }
     if (a.missing.length) out.push({ level: "look", title: `${a.name} points to ${n(a.missing.length, "file")} I can't find`, detail: a.missing.join(", ") });
     if (a.words > 2500) out.push({ level: "save", title: `${a.name} has long instructions`, detail: `${a.words.toLocaleString("en")} words are read on every run. Moving rarely used parts to their own files saves tokens each time.` });
