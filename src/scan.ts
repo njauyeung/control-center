@@ -7,7 +7,7 @@ export type Agent = {
   reads: Read[]; missing: string[]; queue: number;
 };
 export type Item = {
-  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string;
+  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string; bot: string;
 };
 export type Scan = { agents: Agent[]; queue: Item[] };
 
@@ -78,7 +78,7 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
     const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
     const file = p.split("/").pop()!.replace(/\.json$/, "");
     return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: s("blocked") || s("check"), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "" }];
+      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: s("blocked") || s("check"), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot") }];
   });
 }
 
