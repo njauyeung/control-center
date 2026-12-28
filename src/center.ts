@@ -650,7 +650,8 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
-    this.sql("delete from decisions where at < ?", before(120 * 24 * 60));
+    // Answers to queue items are kept for good. Tests and instructions aren't.
+    this.sql("delete from decisions where item = '' and at < ?", before(120 * 24 * 60));
     await this.refresh();
   }
 
