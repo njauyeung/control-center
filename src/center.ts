@@ -2,12 +2,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
 import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
-import { type Channel, CHANNELS, HOW_HERE, HOW_HUB, HUB, LISTEN, PLAIN } from "./bots/duet/channels.ts";
+import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Finding, findings, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
+import { type Preferences, readPreferences } from "./preferences.ts";
 import { untar } from "./tar.ts";
+import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
 
 export interface Env {
@@ -129,22 +131,25 @@ export class Center extends DurableObject<Env> {
     return b;
   }
 
-  /** Tasks can live in the agents repo or in a repo of their own. Until one is chosen, look for my-queue next to the agents repo. */
+  /** Tasks and preferences can have repos of their own. Until they are chosen, look for my-queue and my-preferences next to the agents repo. */
   private repos() {
-    const r = this.get<{ repo: string; token: string; queue?: string }>("repo");
-    return r && { ...r, queue: r.queue ?? `${r.repo.split("/")[0]}/my-queue` };
+    const r = this.get<{ repo: string; token: string; queue?: string; prefs?: string }>("repo"), own = r?.repo.split("/")[0];
+    return r && { ...r, queue: r.queue ?? `${own}/my-queue`, prefs: r.prefs ?? `${own}/my-preferences` };
   }
-  async connectRepo(repo: string, token: string, queue: string): Promise<Result<null>> {
+  async connectRepo(repo: string, token: string, queue: string, prefs: string): Promise<Result<null>> {
     return this.wrap(async () => {
-      [repo, queue] = [repo, queue].map((x) => x.trim().replace(/^https:\/\/github\.com\//, "").replace(/(\.git)?\/?$/, ""));
-      if (![repo, queue || repo].every((x) => /^[\w.-]+\/[\w.-]+$/.test(x))) throw new UserError("Write each repo as owner/name, for example me/my-agents.");
+      [repo, queue, prefs] = [repo, queue, prefs].map((x) => x.trim().replace(/^https:\/\/github\.com\//, "").replace(/(\.git)?\/?$/, ""));
+      if (![repo, queue || repo, prefs || repo].every((x) => /^[\w.-]+\/[\w.-]+$/.test(x))) throw new UserError("Write each repo as owner/name, for example me/my-agents.");
       token = token.trim() || (this.get<{ token: string }>("repo")?.token ?? "");
       if (!token) throw new UserError("Paste a GitHub token that can read the repo.");
       if (queue) await this.readQueue(queue, token);
       else this.set("queues", null);
+      if (prefs) await this.readPrefs(prefs, token);
+      else this.set("prefs", null);
       this.set("queue-error", null);
+      this.set("prefs-error", null);
       await this.readRepo(repo, token);
-      this.set("repo", { repo, token, queue });
+      this.set("repo", { repo, token, queue, prefs });
       return null;
     });
   }
@@ -164,6 +169,11 @@ export class Center extends DurableObject<Env> {
     if (!q.folders.length) throw new UserError(`${repo} has no queues/<agent>/ folders, so there are no tasks to show.`);
     this.set("queues", q);
   }
+  private async readPrefs(repo: string, token: string) {
+    const files = await this.download(repo, token);
+    if (![...files.keys()].some((p) => /^(logs|preferences)\//.test(p))) throw new UserError(`${repo} has no logs/ or preferences/ folder, so there is nothing to show.`);
+    this.set("prefs", readPreferences(files));
+  }
   private async readRepo(repo: string, token: string) {
     const q = this.get<Queues>("queues"), found = scan(await this.download(repo, token), this.bots(), FALLBACK_BOT, repo), next = q ? withQueues(found, q) : found;
     if (!next.agents.length) throw new UserError(`${repo} has no agents/<name>/instructions.md files, so there is nothing to show.`);
@@ -182,10 +192,12 @@ export class Center extends DurableObject<Env> {
     return this.wrap(async () => {
       const r = this.repos();
       if (!r) return null;
-      if (r.queue) try { await this.readQueue(r.queue, r.token); this.set("queue-error", null); } catch (e) {
-        if (!(e instanceof UserError)) throw e;
-        if (!this.get("queue-error")) await this.notify("problems", "I can't read your queue repo", e.message, "settings");
-        this.set("queue-error", e.message);
+      for (const [key, name, read] of [["queue", "queue", () => this.readQueue(r.queue, r.token)], ["prefs", "preferences", () => this.readPrefs(r.prefs, r.token)]] as const) {
+        if (r[key]) try { await read(); this.set(`${key}-error`, null); } catch (e) {
+          if (!(e instanceof UserError)) throw e;
+          if (!this.get(`${key}-error`)) await this.notify("problems", `I can't read your ${name} repo`, e.message, "settings");
+          this.set(`${key}-error`, e.message);
+        }
       }
       try { await this.readRepo(r.repo, r.token); } catch (e) {
         if (!(e instanceof UserError)) throw e;
@@ -213,6 +225,8 @@ export class Center extends DurableObject<Env> {
     if (err) out.push({ level: "fix", title: "I can't read your agents repo", detail: err });
     const noQueue = this.get<string>("queue-error");
     if (noQueue) out.push({ level: "fix", title: "I can't read your queue repo", detail: `${noQueue} Tasks shown may be out of date.` });
+    const noPrefs = this.get<string>("prefs-error");
+    if (noPrefs) out.push({ level: "fix", title: "I can't read your preferences repo", detail: noPrefs });
     for (const b of this.breaks()) if (b.state !== "fix holding") out.push({ level: "fix", title: b.agent ? `${b.agent}: ${b.what}` : b.what, detail: b.came_back ? "The fix didn't hold." : "Not fixed yet." });
     for (const x of jobs.filter((x) => x.on)) {
       if (outside.some((r) => r.id === x.origin && r.enabled)) out.push({ level: "fix", title: `${x.name} may run twice`, detail: "It is on here and still on in Claude. Turn one of them off." });
@@ -239,7 +253,7 @@ export class Center extends DurableObject<Env> {
       changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
-      repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", scanned: this.get<string>("scanned"), alerts: this.alerts(),
+      repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", prefsRepo: this.repos()?.prefs ?? "", prefs: this.get<Preferences>("prefs") ?? { entries: [], rules: [] }, scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
     };
   }
@@ -449,8 +463,8 @@ export class Center extends DurableObject<Env> {
   /** A Duet schedule belongs to the channel whose README row names it. */
   private channelOf(r: { bot: string; name: string }, s = this.snapshot()): string { return r.bot === "duet" ? (s.agents.find((a) => a.bot === "duet" && a.runs.includes(r.name))?.name ?? "") : ""; }
   private channels(s = this.snapshot()) {
-    return s.agents.filter((a) => a.bot === "duet" && (a.name in CHANNELS || s.queue.some((i) => i.agent === a.name))).map((a) => {
-      return { ...this.ear(a.name), words: (CHANNELS[a.name] ?? PLAIN) as Channel };
+    return s.agents.filter((a) => a.bot === "duet" && (a.name in WORDS || s.queue.some((i) => i.agent === a.name))).map((a) => {
+      return { ...this.ear(a.name), words: WORDS[a.name] ?? PLAIN };
     });
   }
   private ear(name: string) {
@@ -469,7 +483,7 @@ export class Center extends DurableObject<Env> {
       const d = last.get(`${i.agent}/${i.id}`), bot = i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
       if (d?.status === "ok" && d.action !== "revise" && d.at > week) return [];
       const can = bot === "duet" ? hub || !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
-      return [{ ...i, bot, can, words: channels.get(i.agent)?.words ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
+      return [{ ...i, bot, can, words: WORDS[i.agent] ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
     });
   }
   async decide(d: Row): Promise<Result<null>> {
@@ -477,7 +491,7 @@ export class Center extends DurableObject<Env> {
       const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i?.bot || s.agents.find((a) => a.name === d.agent)?.bot, action = String(d.action), note = String(d.note ?? "").trim();
       if (!i) throw new UserError("That item is gone from the queue. Refresh the page.");
       if (!bot || bot === "claude") throw new UserError("Nothing is set up to act on that item yet.");
-      if (!["approve", "skip", "revise"].includes(action)) throw new UserError("Pick approve, skip or ask for changes.");
+      if (!["approve", "skip", "revise", ...(WORDS[i.agent]?.manual ? ["manual"] : [])].includes(action)) throw new UserError("Pick approve, skip or ask for changes.");
       if (action === "revise" && !note) throw new UserError("Say what should change.");
       if (action === "approve" && i.draft && !String(d.text ?? "").trim()) throw new UserError("The text is empty.");
       if (bot === "duet") this.hears(i.agent); else this.ready(bot);
@@ -495,7 +509,10 @@ export class Center extends DurableObject<Env> {
       if (!note) throw new UserError("Write what you want done.");
       if (channel && !s.agents.some((a) => a.name === channel && a.bot === "duet")) throw new UserError("That isn't one of Duet's channels.");
       this.hears(channel || HUB);
-      const listed = (Array.isArray(d.listed) ? d.listed : []).slice(0, 60).flatMap((x: Row, n: number) => {
+      const spans = [...note.matchAll(/(\d+)(?:\s*(?:-|–|to|through)\s*#?(\d+))?/g)].map((m) => [Number(m[1]), Number(m[2] ?? m[1])]), named = (n: number) => spans.some(([a, b]) => n >= a && n <= b);
+      const listed = (Array.isArray(d.listed) ? d.listed : []).flatMap((x: Row, n: number) => {
+        // A long list goes out short: the first 60, and any others the instruction names by number.
+        if (n >= 60 && !named(n + 1)) return [];
         const i = s.queue.find((q) => q.agent === x?.agent && q.id === x?.id);
         return i ? [{ number: n + 1, channel: i.agent, item: i.id, title: i.title, ...(i.subject && { subject: i.subject }), ...(i.draft && { text: i.draft }) }] : [];
       });

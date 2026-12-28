@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, who = "", open = new Set();
-const q = { text: "", agent: "", rag: "" };
+const q = { text: "", agent: "", rag: "" }, pf = { text: "", bot: "", status: "" };
 
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -49,6 +49,8 @@ const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** Does something, then redraws without closing what was open. */
 const change = (path, body, done) => act(async () => { await api(path, typeof body === "function" ? body() : body); await load(); }, done);
 const runRow = (r, title) => el("div", { class: "row r-r" }, el("h3", {}, dot(RUN[r.status][0]), title ?? r.name), el("span", { class: "m s" }, [RUN[r.status][1], r.bot === "claude" || !r.bot ? r.ran_on || MODEL[r.model]?.[0] : name(r.bot)].filter(Boolean).join(" · ")), el("span", {}, r.summary || (r.status === "started" ? "Working on it…" : "")), el("span", { class: "m s" }, title ? "" : when(r.at) + " ", web(r.watch) && el("a", { href: r.watch, target: "_blank", rel: "noreferrer", class: "m" }, "Open run")));
+/** A foldout whose inside is only built once it is opened, so a long list stays quick. */
+const lazy = (key, sum, body) => { const d = fold(key, sum); const fill = () => { if (d.open && d.childElementCount < 2) d.append(body()); }; d.addEventListener("toggle", fill); fill(); return d; };
 /** A foldout that stays open when the page redraws. */
 const fold = (key, sum, ...body) => { const d = el("details", { id: key, open: open.has(key) }, el("summary", {}, sum), ...body); d.addEventListener("toggle", () => (d.open ? open.add(key) : open.delete(key))); return d; };
 
@@ -82,17 +84,47 @@ function tell(shown) {
       text, el("p", { class: "m s" }, "Numbers mean the items as numbered below. Approving an email this way sends it."), el("div", { class: "bar" }, to, el("button", { class: "btn pri" }, "Send"))),
     S.asks.slice(0, 5).map((a) => el("p", { class: "s", style: "margin-bottom:8px" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), `${a.note} `, el("span", { class: "m" }, `${SAY[a.status]}${a.result ? `: ${a.result}` : ""} · ${when(a.at)} `), a.status === "queued" && el("button", { class: "btn", onclick: change("undecide", { id: a.id }, "Taken back") }, "Take it back"))));
 }
+/** Long text starts short. */
+function long(text, max = 700) {
+  if (text.length <= max + 200) return el("p", { class: "msg" }, text);
+  const p = el("p", { class: "msg" }, text.slice(0, max).trimEnd() + "…"), b = el("button", { class: "btn", type: "button", onclick: () => { p.textContent = text; b.remove(); } }, "Show all");
+  return [p, b];
+}
+const out = (u, t, c) => (web(u) ? el("a", { href: u, target: "_blank", rel: "noreferrer", class: c }, t) : t);
+/** What an item is about: the person, their post, the role. */
+function about(i) {
+  const a = i.about, p = a.post, x = a.profile.includes("//x.com/"), site = x ? "X" : "LinkedIn", missing = () => el("p", { class: "m s" }, "This post has an image that isn’t saved here. Open the post to see it.");
+  const who = a.person && el("div", {}, el("p", { style: "font-weight:600" }, out(a.profile, a.person)), el("p", { class: "m s" }, [p?.handle && `@${p.handle}`, a.role, a.company, p?.date].filter(Boolean).join(" · ")));
+  const post = p && el("div", { class: "post" }, who, long(p.text),
+    p.images.length ? el("div", { class: p.images.length > 1 ? "pics" : "" }, p.images.map((u) => { const img = el("img", { src: u, alt: p.video ? `Still from the video. It plays on ${site}` : "Image from the post", loading: "lazy" }); img.onerror = () => img.closest("a").replaceWith(missing()); return el("a", { href: a.url, target: "_blank", rel: "noreferrer" }, img); })) : p.media && missing(),
+    p.video && p.images.length > 0 && el("p", { class: "m s" }, `This is a video. It plays on ${site}.`), p.counts && el("p", { class: "m s" }, p.counts));
+  return [post || who,
+    el("div", { class: "bar" }, p && web(a.url) && link(a.url, `Open post on ${site}`), web(a.profile) && link(a.profile, x ? "Open X profile" : "Open LinkedIn profile"), !p && web(a.url) && a.url !== a.profile && link(a.url, i.agent === "jobs" ? "Open posting" : "Open"), web(a.folder) && link(a.folder, "Open documents")),
+    a.facts.length > 0 && el("dl", { class: "facts" }, a.facts.map(([k, v]) => [el("dt", { class: "m s" }, k), el("dd", {}, v)])),
+    a.recent.length ? el("div", {}, el("p", { class: "s", style: "font-weight:600" }, "Recent activity on LinkedIn"), el("ul", {}, a.recent.map((r) => el("li", { class: "s", style: "margin-top:6px" }, el("span", { class: "m" }, [r.date, r.kind].filter(Boolean).join(" · ") + " "), out(r.url, r.text || "Open"))))) : ["contact-pipeline", "email-outreach", "linkedin-outreach"].includes(i.agent) && el("p", { class: "m s" }, "No recent LinkedIn activity saved for this person.")];
+}
+/** Just enough markdown for a log entry: paragraphs, bullets and small headings. */
+function md(text) {
+  const inline = (t) => t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((x) => (x.startsWith("**") ? el("strong", {}, x.slice(2, -2)) : x.startsWith("`") ? x.slice(1, -1) : x)), out = [];
+  for (const line of text.split("\n")) {
+    const li = line.match(/^(\s*)[-*] +(.*)/), h = line.match(/^#+ +(.*)/);
+    if (li) { if (out.at(-1)?.tagName !== "UL") out.push(el("ul", { class: "dots" })); out.at(-1).append(el("li", li[1] ? { style: "margin-left:18px" } : {}, inline(li[2]))); }
+    else if (h) out.push(el("p", { class: "s", style: "font-weight:600;margin-top:12px" }, h[1]));
+    else if (line.trim()) out.push(el("p", {}, inline(line)));
+  }
+  return out;
+}
 /** Answering one queue item. The text sent is exactly what is in the box. */
 function reply(i) {
-  const a = i.answer, ch = i.bot === "duet", was = i.draft && el("pre", {}, i.draft), id = { agent: i.agent, id: i.id };
-  if (a && ["queued", "started"].includes(a.status)) return [was, el("p", { class: "s" }, dot("amber"), `${{ approve: "Approved", skip: i.words.skip, revise: "Asked for changes" }[a.action]}. ${a.status === "started" ? "Being done now." : ch ? `${WAIT()}.` : `${name(i.bot)} will collect it.`}${a.note ? ` You asked: ${a.note}` : ""}`), a.status === "queued" && el("div", { class: "bar" }, el("button", { class: "btn", onclick: change("undecide", { id: a.id }, "Taken back") }, "Take it back"))];
+  const a = i.answer, ch = i.bot === "duet", was = (i.subject || i.draft) && [i.subject && el("p", {}, el("span", { class: "m s" }, "Subject: "), i.subject), i.draft && el("pre", {}, i.draft)], id = { agent: i.agent, id: i.id };
+  if (a && ["queued", "started"].includes(a.status)) return [was, el("p", { class: "s" }, dot("amber"), `${{ approve: i.words.approve, manual: i.words.manual, skip: i.words.skip, revise: "Asked for changes" }[a.action]}. ${a.status === "started" ? "Being done now." : ch ? `${WAIT()}.` : `${name(i.bot)} will collect it.`}${a.note ? ` You asked: ${a.note}` : ""}`), a.status === "queued" && el("div", { class: "bar" }, el("button", { class: "btn", onclick: change("undecide", { id: a.id }, "Taken back") }, "Take it back"))];
   const told = a && el("p", { class: "s" }, dot({ ok: "green", waiting: "amber", failed: "red" }[a.status]), `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[a.status]}: ${a.result}`);
   if (!i.can) return [told, i.action && el("p", {}, i.action), was, i.bot === "duet" && el("p", { class: "m s" }, "To answer from here, set up Duet in Settings.")];
   const text = i.draft && el("textarea", { rows: "6", id: "t-" + i.id }, i.draft), subject = i.subject && el("input", { value: i.subject, "aria-label": "Subject" }), note = el("textarea", { rows: "3", required: true, "aria-label": "What should change", placeholder: "For example: shorter, and mention their Toronto event" });
-  const send = (action, done) => act(async () => { if (action === "approve" && i.words.sure && !confirm(i.words.sure)) return; try { await api("decide", { ...id, action, text: text?.value, subject: subject?.value, note: note.value }); open.delete("ask-" + i.id); } finally { await load(); } say(done); });
+  const send = (action, done) => act(async () => { const sure = { approve: i.words.sure, skip: i.words.skipSure }[action]; if (sure && !confirm(`${i.title}\n\n${sure}`)) return; try { await api("decide", { ...id, action, text: text?.value, subject: subject?.value, note: note.value }); open.delete("ask-" + i.id); } finally { await load(); } say(done); });
   return [told, subject && el("label", { class: "s" }, "Subject", subject), text && el("label", { class: "s" }, "Text", text), el("p", { class: "m s" }, i.words.means),
-    el("div", { class: "bar" }, el("button", { class: "btn pri", onclick: send("approve", "Sent to " + name(i.bot)) }, i.words.approve), el("button", { class: "btn", onclick: send("skip", "Sent to " + name(i.bot)) }, i.words.skip)),
-    fold("ask-" + i.id, el("h3", { class: "m" }, "Ask for changes"), el("form", { class: "in form", onsubmit: (e) => { e.preventDefault(); send("revise", "Sent back")(); } }, el("label", { class: "s" }, "What should change?", note), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Send back"))))];
+    el("div", { class: "bar" }, el("button", { class: "btn pri", onclick: send("approve", "Sent to " + name(i.bot)) }, i.words.approve), i.words.manual && el("button", { class: "btn", onclick: send("manual", "Sent to " + name(i.bot)) }, i.words.manual), el("button", { class: "btn", onclick: send("skip", "Sent to " + name(i.bot)) }, i.words.skip)),
+    i.draft && fold("ask-" + i.id, el("h3", { class: "m" }, "Ask for changes"), el("form", { class: "in form", onsubmit: (e) => { e.preventDefault(); send("revise", "Sent back")(); } }, el("label", { class: "s" }, "What should change?", note), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Send back"))))];
 }
 /** Buttons for a schedule the bot keeps itself. The bot makes the change and reports back. */
 function control(r) {
@@ -169,14 +201,14 @@ const V = {
     const box = el("div"), draw = () => {
       const t = q.text.toLowerCase();
       hit = S.queue.filter((i) => (q.rag === "hidden" ? i.hidden : !i.hidden && (!q.rag || i.rag === q.rag)) && (!q.agent || i.agent === q.agent) && (!t || (i.title + i.reason + i.action + i.agent).toLowerCase().includes(t)));
-      box.replaceChildren(el("p", { class: "m s", style: "margin:16px 0 8px" }, hit.length > 60 ? `Showing 60 of ${hit.length}` : n(hit.length, "item")), ...hit.slice(0, 60).map((i, at) => el("details", {},
-        el("summary", {}, el("h3", {}, dot(i.rag), `${at + 1}. ${i.title}`), el("p", { class: "m s" }, [i.agent, i.added && `added ${i.added.slice(0, 10)}`, i.reason].filter(Boolean).join(" · "))),
-        el("div", { class: "in" }, i.check && el("p", { class: "s" }, dot("amber"), i.check), reply(i), el("div", { class: "bar" }, web(i.link) && link(i.link, "Open"), i.draft && el("button", { class: "btn", type: "button", onclick: act((e) => navigator.clipboard.writeText(box.querySelector(`#t-${CSS.escape(i.id)}`)?.value ?? i.draft), "Copied") }, "Copy text"),
+      box.replaceChildren(el("p", { class: "m s", style: "margin:16px 0 8px" }, n(hit.length, "item")), ...hit.map((i, at) => lazy(`item-${i.agent}-${i.id}`,
+        [el("h3", {}, dot(i.rag), `${at + 1}. ${i.title}`), el("p", { class: "m s" }, [i.agent, i.added && `added ${i.added.slice(0, 10)}`, i.reason].filter(Boolean).join(" · "))],
+        () => el("div", { class: "in" }, i.check && el("p", { class: "s" }, dot("amber"), i.check), about(i), reply(i), el("div", { class: "bar" }, web(i.link) && i.link !== i.about.url && link(i.link, "Open review page"), i.draft && el("button", { class: "btn", type: "button", onclick: act((e) => navigator.clipboard.writeText(box.querySelector(`#t-${CSS.escape(i.id)}`)?.value ?? i.draft), "Copied") }, "Copy text"),
           el("button", { class: "btn", onclick: act(async () => { await api("hide", { agent: i.agent, id: i.id, on: !i.hidden }); i.hidden = !i.hidden; draw(); }) }, i.hidden ? "Show again" : "Hide here"))))));
     };
     const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
     draw();
-    return [head("Queue", "Everything waiting for you, most urgent first."), tell(() => hit.slice(0, 60)), el("div", { class: "bar" }, el("input", { type: "search", "aria-label": "Search the queue", placeholder: "Search the queue", value: q.text, style: "max-width:340px", oninput: (e) => { q.text = e.target.value; draw(); } }),
+    return [head("Queue", "Everything waiting for you, most urgent first."), tell(() => hit), el("div", { class: "bar" }, el("input", { type: "search", "aria-label": "Search the queue", placeholder: "Search the queue", value: q.text, style: "max-width:340px", oninput: (e) => { q.text = e.target.value; draw(); } }),
       pick("agent", "All agents", [...new Set(S.queue.map((i) => i.agent))].sort().map((a) => [a, a])), pick("rag", "Any status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"], ["hidden", "Hidden"]])), box];
   },
 
@@ -189,6 +221,28 @@ const V = {
     })];
   },
 
+  preferences() {
+    if (!S.repo) return [head("Preferences", "Connect your repos in Settings to see what your bots have logged.")];
+    const P = S.prefs, TONE = { pending: "amber", approved: "green", declined: "" }, box = el("div"), who = (e) => [e.bot, e.sub].filter(Boolean).join(", ");
+    const req = (e) => `Make entry ${e.id} permanent. In ${S.prefsRepo}, follow its AGENTS.md: add the entry's proposed preference to the matching file in preferences/, set the entry's status to approved, and commit both to main. Do this yourself; it isn't work for a channel. If it contradicts a preference already there, change nothing and ask me.`;
+    const permanent = (e) => {
+      const ask = S.asks.find((a) => a.note.startsWith(`Make entry ${e.id} permanent`)), idea = e.parts.find((p) => /^proposed/i.test(p.title))?.text ?? "";
+      if (e.status !== "pending" || !idea || /^none\b/i.test(idea)) return null;
+      if (ask && ask.status !== "failed") return el("p", { class: "s" }, dot(ask.status === "ok" ? "green" : "amber"), { queued: WAIT(), started: "Duet is adding it now", ok: "Added. It shows here after the next refresh", waiting: "Duet needs you" }[ask.status], ask.result ? `: ${ask.result}` : ".");
+      return [ask && el("p", { class: "s" }, dot("red"), `Didn’t work: ${ask.result}`), el("div", { class: "bar" }, S.hub.tested ? el("button", { class: "btn pri", onclick: change("instruct", { text: req(e) }, "Sent to Duet") }, "Make permanent") : copy(req(e), "Copy request to make it permanent")), el("p", { class: "m s" }, S.hub.tested ? "Duet adds it to the preferences every bot reads." : "Paste it to any bot that can edit your preferences repo.")];
+    };
+    const draw = () => {
+      const t = pf.text.toLowerCase(), hit = P.entries.filter((e) => (!pf.bot || e.bot === pf.bot) && (!pf.status || e.status === pf.status) && (!t || JSON.stringify(e).toLowerCase().includes(t)));
+      box.replaceChildren(el("p", { class: "m s", style: "margin:16px 0 8px" }, hit.length === 1 ? "1 entry" : `${hit.length} entries`), ...hit.map((e) => lazy("log-" + e.id, [el("h3", {}, dot(TONE[e.status] ?? ""), e.name), el("p", { class: "m s" }, [e.id, who(e), e.task, e.status].filter(Boolean).join(" · ")), el("p", { class: "s" }, e.description)],
+        () => el("div", { class: "in" }, [...e.parts].sort((a, b) => /^proposed/i.test(b.title) - /^proposed/i.test(a.title)).map((p, at) => el("div", at || !/^proposed/i.test(p.title) ? {} : { class: "post" }, el("p", { class: "m s" }, p.title), md(p.text))), permanent(e), el("div", { class: "bar" }, link(`https://github.com/${S.prefsRepo}/blob/main/logs/${e.id}.md`, "Open on GitHub"))))));
+    };
+    const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { pf[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), opts.map((v) => el("option", { value: v, selected: pf[k] === v }, v[0].toUpperCase() + v.slice(1))));
+    draw();
+    const wait = P.entries.filter((e) => e.status === "pending").length;
+    return [head("Preferences", `What your bots have logged, newest first. ${wait ? `${wait} still to decide.` : "Nothing left to decide."}`, el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh")),
+      el("h2", { style: "margin-top:0" }, "Permanent"), P.rules.length ? P.rules.map((r) => fold("rule-" + r.name, el("h3", {}, r.title), el("div", { class: "in" }, md(r.text)))) : el("p", { class: "m" }, "Nothing yet. Entries you make permanent show here, and every bot reads them."),
+      el("h2", {}, "Log"), P.entries.length ? [el("div", { class: "bar" }, el("input", { type: "search", "aria-label": "Search the log", placeholder: "Search the log", value: pf.text, style: "max-width:340px", oninput: (e) => { pf.text = e.target.value; draw(); } }), pick("bot", "All bots", [...new Set(P.entries.map((e) => e.bot).filter(Boolean))].sort()), pick("status", "Any status", ["pending", "approved", "declined"])), box] : el("p", { class: "m" }, "Nothing logged yet. Tell any bot to log something to your preferences.")];
+  },
   health() {
     const what = el("input", { "aria-label": "What broke", placeholder: "What broke?", style: "max-width:380px" }), job = el("select", { "aria-label": "Which job" }, el("option", { value: "" }, "Not about one job"), S.jobs.map((j) => el("option", {}, j.name))), save = (p, b, t) => act(async () => { await api(p, b()); await load(); }, t);
     return [head("Health", "What needs attention, and what broke and whether the fix held."), ...S.findings.map(finding), !S.findings.length && el("p", { class: "m" }, "Nothing needs you."),
@@ -263,8 +317,8 @@ const V = {
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
         fold("add-bot", line("Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Add"))))),
       box("repo", "Repos", "Where your agents’ instructions and tasks live. They are only ever read.",
-        S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh"))],
-        fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
+        S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh"))],
+        fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
       box("connector", "Connector", "One address for every bot. They use it to collect work and report back.",
         line("Address", mcp, copy(mcp, "Copy address")), line("Sign-in", "Your Control Center password, or a key for bots that need one"), line("Last used", S.bridged ? when(S.bridged) : "Never", link("https://claude.ai/customize/connectors", "Open in Claude"))),

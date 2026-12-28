@@ -3,7 +3,7 @@
 ```
 phone or browser ──> worker.ts ──> center.ts ──> bots/<bot>/ ──> Claude
                         ^              │  ├────> push.ts ──> phone notification
-bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents and queue repos on GitHub
+bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.ts <── agents, queue and preferences repos on GitHub
                                     SQLite
 ```
 

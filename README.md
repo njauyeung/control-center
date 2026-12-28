@@ -42,6 +42,10 @@ Each agent is a folder with `agents/<name>/instructions.md`. These parts are opt
 
 Tasks can live in a repo of their own, so bots can update tasks without being able to edit agents. Name it `my-queue` next to your agents repo, or choose another in Settings. It has one folder per agent, `queues/<agent>/*.json`, with the same item fields as above. An agent with a folder there is read only from there. Your GitHub token needs read access to both repos.
 
+## Your preferences repo
+
+Optional. If your bots log corrections and decisions to a repo, the Preferences tab shows them. It reads `logs/YYYY-MM-DD-NN.md` for entries and `preferences/*.md` for what bots now follow. Name it `my-preferences` next to your agents repo, or choose another in Settings.
+
 ## Backup
 
 Settings has a download of your jobs, past problems and run history, without any keys. Restoring it adds what is missing and leaves jobs switched off.

@@ -39,7 +39,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
   else switch (path) {
     case "sign-out": await c.signOut(cookie(request)); return json({ ok: true }, 200, { "Set-Cookie": setCookie("", 0) });
     case "refresh": return out(await c.refresh());
-    case "repo": return out(await c.connectRepo(s("repo"), s("token"), s("queue")));
+    case "repo": return out(await c.connectRepo(s("repo"), s("token"), s("queue"), s("prefs")));
     case "job-save": return out(await c.saveJob(d));
     case "job-move": return out(await c.moveRoutine(s("id")));
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
@@ -105,7 +105,7 @@ const app = {
     if (pathname === "/authorize") return authorize(request, env);
     if (pathname.startsWith("/api/")) return api(request, env, pathname.slice(5));
     const asset = await env.ASSETS.fetch(request), res = new Response(asset.body, asset);
-    res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://media.licdn.com https://pbs.twimg.com; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "no-referrer");
     return res;

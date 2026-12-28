@@ -27,9 +27,15 @@ before(async () => {
   writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber", draft: "Hi Sam", details: { subject: "Hello" } }));
   writeFileSync(join(q, "handoffs/3.json"), JSON.stringify({ id: "3", title: "For another bot", rag: "green" }));
   writeFileSync(join(q, "muse-test/4.json"), JSON.stringify({ id: "4", title: "Muse note", rag: "green", bot: "muse", action: "Save this note", draft: "Original words." }));
+  const log = join(dir, "me-my-preferences-abc");
+  for (const f of ["logs", "preferences"]) mkdirSync(join(log, f), { recursive: true });
+  writeFileSync(join(log, "logs/TEMPLATE.md"), "---\nname: Template\n---\n");
+  writeFileSync(join(log, "logs/2026-01-02-01.md"), "---\nname: Shorter\nbot: Muse\nsub_agent: none\nstatus: pending\n---\n\n## Summary\nKeep it short.\n\n## Proposed preference\nUse one line.\n");
+  writeFileSync(join(log, "logs/2026-01-02-10.md"), "---\nname: Later\nbot: Grok Bot\nsub_agent: Ann\nstatus: approved\n---\n\n## Summary\nDone.\n");
+  writeFileSync(join(log, "preferences/saving-files.md"), "# Saving files\n\n- Sort by topic.\n");
   const pack = (name: string) => execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, name]);
-  const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc");
-  app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : agents));
+  const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc"), prefs = pack("me-my-preferences-abc");
+  app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : url.includes("/me/my-preferences/") ? prefs : agents));
 });
 after(async () => { for (const c of signedIn.values()) await c.close(); await bot?.close(); await app.mf.dispose(); });
 
@@ -69,6 +75,14 @@ test("reads tasks from their own repo, and keeps the last good copy", async () =
 const tool = async (name: string, args: object) => ((await bot.callTool({ name, arguments: args as any })).content as any)[0].text as string;
 const state = async () => (await app.call("state")).body;
 const lastRun = () => { const x = app.sent.findLast((x) => x.url.includes("anthropic"))!; return { key: x.headers.authorization, ...JSON.parse(JSON.parse(x.body).text) }; };
+
+test("reads the preference log, newest first", async () => {
+  assert.equal((await app.call("repo", { repo: "me/agents", token: "", queue: "me/my-queue", prefs: "me/my-preferences" })).status, 200);
+  const { prefs } = (await app.call("state")).body;
+  assert.deepEqual(prefs.entries.map((e: any) => [e.id, e.bot, e.sub, e.status]), [["2026-01-02-10", "Grok Bot", "Ann", "approved"], ["2026-01-02-01", "Muse", "", "pending"]]);
+  assert.deepEqual(prefs.entries[1].parts[1], { title: "Proposed preference", text: "Use one line." });
+  assert.deepEqual(prefs.rules, [{ name: "saving-files.md", title: "Saving files", text: "- Sort by topic." }]);
+});
 
 test("Claude connects, and must reach every model before use", async () => {
   assert.equal(await connect(app.url, "wrong password"), "");
@@ -203,6 +217,7 @@ test("a Duet channel sleeps until the owner decides, then gets exactly that", as
   // Two answers in a row arrive together. Changing your mind replaces the first answer.
   const second = await open();
   assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "revise" })).body.error, /what should change/);
+  assert.match((await app.call("decide", { agent: "muse-test", id: "4", action: "manual" })).body.error, /Pick approve/);
   await app.call("decide", { agent: "jobs", id: "2", action: "skip" });
   await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi Sam!", subject: "Hello again" });
   await tool("save_routines", { routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true }, { id: "trig_h", name: "Built in", bot: "duet", enabled: true }, { id: "trig_c", name: "Mine", bot: "claude", enabled: true }] });

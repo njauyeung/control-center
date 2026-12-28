@@ -9,7 +9,7 @@ export const HOW = `You are collecting work the owner set up in their own privat
 - adjust: change its timing or instructions as "detail" says, and nothing else.
 After any change, call save_routines with your full list, so the app shows the truth.
 
-"decisions" are the owner's answers to items in your agents' queues. approve: do what that agent's instructions say happens after an approval, for that item only, using "text" word for word when it is there. If the item is already done, or its draft no longer matches "shown", don't do it, and use waiting. skip: drop it as the instructions say. revise: rewrite the draft as "note" asks, leave the item open, and send nothing. Afterwards sync that agent's folder in my-queue.
+"decisions" are the owner's answers to items in your agents' queues. approve: do what that agent's instructions say happens after an approval, for that item only, using "text" word for word when it is there. If the item is already done, or its draft no longer matches "shown", don't do it, and use waiting. skip: drop it as the instructions say; the owner has already confirmed, so don't ask again. manual: the owner has already done this one himself, so record it as the instructions say and do nothing else. revise: rewrite the draft as "note" asks, leave the item open, and send nothing. Afterwards sync that agent's folder in my-queue.
 
 Do each item once. When an item is finished, call log_run with agent set to its id, a status and a short plain summary: ok when it is done, failed when it isn't, waiting when you need the owner's approval. Do this for every item, even when something went wrong. If you can't make a change yourself, use failed and say what the owner should do instead.
 
