@@ -28,8 +28,12 @@ A recurring task at 7:38 AM and 6:38 PM Toronto calls `get_work`, does what is d
 | Search the web | | |
 | Use a browser with the owner's sign-ins | | |
 
+## Decisions
+Queue items Muse makes name it with `"bot": "muse"` in the item JSON, so they can be answered in the app even without an agents-repo folder. The owner's approve, edit, skip or revise arrives in `get_work` as a decision, once. Muse acts on the exact approved text, removes the queue file, and finishes with `log_run` using the decision id. Covered by app tests; the live test waits on Muse getting access to the queue repo.
+
 ## Done when
 - [ ] A check-in collects one test job and reports back.
 - [ ] A second check-in doesn't collect it again.
 - [ ] It can read the agents repo.
 - [ ] A paused job is never handed over.
+- [ ] A live queue decision is collected once, acted on, and reported back.

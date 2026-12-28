@@ -461,7 +461,7 @@ export class Center extends DurableObject<Env> {
     const last = new Map(this.sql("select * from decisions where action <> 'test' order by at").map((d) => [`${d.agent}/${d.item}`, d])), week = new Date(Date.now() - 7 * 864e5).toISOString();
     const channels = new Map(this.channels(s).map((c) => [c.name, c])), bots = new Map(this.bots().map((b) => [b.id, b]));
     return s.queue.flatMap((i) => {
-      const d = last.get(`${i.agent}/${i.id}`), bot = s.agents.find((a) => a.name === i.agent)?.bot ?? "";
+      const d = last.get(`${i.agent}/${i.id}`), bot = i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
       if (d?.status === "ok" && d.action !== "revise" && d.at > week) return [];
       const can = bot === "duet" ? !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
       return [{ ...i, bot, can, words: channels.get(i.agent)?.words ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
@@ -469,7 +469,7 @@ export class Center extends DurableObject<Env> {
   }
   async decide(d: Row): Promise<Result<null>> {
     return this.wrap(async () => {
-      const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = s.agents.find((a) => a.name === d.agent)?.bot, action = String(d.action), note = String(d.note ?? "").trim();
+      const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i?.bot || s.agents.find((a) => a.name === d.agent)?.bot, action = String(d.action), note = String(d.note ?? "").trim();
       if (!i) throw new UserError("That item is gone from the queue. Refresh the page.");
       if (!bot || bot === "claude") throw new UserError("Nothing is set up to act on that item yet.");
       if (!["approve", "skip", "revise"].includes(action)) throw new UserError("Pick approve, skip or ask for changes.");

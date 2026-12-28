@@ -22,10 +22,11 @@ before(async () => {
   writeFileSync(join(a, "skills", long + ".md"), "A long name.");
   writeFileSync(join(a, "data/queue/1.json"), JSON.stringify({ id: "1", title: "Apply", rag: "red" }));
   const q = join(dir, "me-my-queue-abc/queues");
-  for (const f of ["jobs", "handoffs"]) mkdirSync(join(q, f), { recursive: true });
+  for (const f of ["jobs", "handoffs", "muse-test"]) mkdirSync(join(q, f), { recursive: true });
   writeFileSync(join(q, "jobs/README.md"), "Roles to apply to.");
   writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber", draft: "Hi Sam", details: { subject: "Hello" } }));
   writeFileSync(join(q, "handoffs/3.json"), JSON.stringify({ id: "3", title: "For another bot", rag: "green" }));
+  writeFileSync(join(q, "muse-test/4.json"), JSON.stringify({ id: "4", title: "Muse note", rag: "green", bot: "muse", action: "Save this note", draft: "Original words." }));
   const pack = (name: string) => execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, name]);
   const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc");
   app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : agents));
@@ -51,12 +52,12 @@ test("reads tasks from their own repo, and keeps the last good copy", async () =
   const save = (queue: string) => app.call("repo", { repo: "me/agents", token: "", queue }), titles = (s: any) => s.queue.map((i: any) => i.title);
   assert.equal((await save("me/my-queue")).status, 200);
   let s = (await app.call("state")).body;
-  assert.deepEqual([titles(s), s.agents[0].queue, s.queueRepo], [["Moved", "For another bot"], 1, "me/my-queue"]);
+  assert.deepEqual([titles(s), s.agents[0].queue, s.queueRepo], [["Moved", "For another bot", "Muse note"], 1, "me/my-queue"]);
   queueUp = false;
   assert.match((await save("me/my-queue")).body.error, /can't read me\/my-queue/);
   assert.equal((await app.call("refresh", {})).status, 200);
   s = (await app.call("state")).body;
-  assert.deepEqual(titles(s), ["Moved", "For another bot"]);
+  assert.deepEqual(titles(s), ["Moved", "For another bot", "Muse note"]);
   assert.ok(s.findings.some((f: any) => f.title === "I can't read your queue repo"));
   queueUp = true;
   await app.call("refresh", {});
@@ -226,6 +227,19 @@ test("a Duet channel sleeps until the owner decides, then gets exactly that", as
   assert.equal(((await tasks.get(fourth)) as any).status, "working");
   await assert.rejects(tasks.get("made-up"));
   await duet.close();
+});
+
+test("Muse collects a decision for an item that names it, once", async () => {
+  await app.call("repo", { repo: "me/agents", token: "", queue: "me/my-queue" });
+  const item = (await state()).queue.find((i: any) => i.id === "4");
+  assert.deepEqual([item.bot, item.can], ["muse", true]);
+  assert.equal((await app.call("decide", { agent: "muse-test", id: "4", action: "approve", text: "Edited words, exactly." })).status, 200);
+  assert.deepEqual((await work("duet")).decisions ?? [], []);
+  const got = await work("muse");
+  assert.deepEqual(got.decisions.map((d: any) => [d.agent, d.item, d.decision, d.text, d.shown]), [["muse-test", "4", "approve", "Edited words, exactly.", "Original words."]]);
+  assert.deepEqual((await work("muse")).decisions ?? [], []);
+  await tool("log_run", { agent: got.decisions[0].id, status: "ok", summary: "Saved the note, removed the item" });
+  assert.equal((await state()).queue.some((i: any) => i.id === "4"), false);
 });
 
 test("Grok Bot is woken, and only gets changes for its own schedules", async () => {
