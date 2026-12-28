@@ -5,7 +5,7 @@ import { checkLink, fire } from "../src/bots/claude/start.ts";
 import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
-import { findings, readQueues, type Routine, scan, schedule } from "../src/scan.ts";
+import { findings, fromPrompt, readQueues, type Routine, scan, schedule } from "../src/scan.ts";
 
 const files = new Map([
   ["README.md", '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/comments/`](x) | comments (Grok Bot) | Drafts comments | Routine "Daily comments", 7 AM |\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Job sweep", Tue |\n'],
@@ -106,10 +106,14 @@ test("signs notifications correctly and only sends to real services", async () =
 
 test("an item carries the post, person and recent activity it is about", () => {
   const read = (d: object) => readQueues(new Map([["queues/a/1.json", JSON.stringify({ id: "1", title: "T", ...d })]])).items[0].about;
-  const li = read({ person: "Ann", link: "https://www.linkedin.com/posts/ann_1", details: { profile_url: "https://www.linkedin.com/in/ann", text: "Hello", date_display: "Jan 2", reactions: 1, comments: 1200, media: { kind: "video_thumbnail", src_url: "https://media.licdn.com/a", src_urls: ["https://media.licdn.com/a", "http://no.test/b"] } } });
-  assert.deepEqual([li.profile, li.post?.counts, li.post?.images, li.post?.video], ["https://www.linkedin.com/in/ann", "1 reaction · 1,200 comments", ["https://media.licdn.com/a"], true]);
+  const li = read({ person: "Ann", link: "https://www.linkedin.com/posts/ann_1", details: { profile_url: "https://www.linkedin.com/in/ann", text: "Hello", date_display: "Jan 2", reactions: 1, comments: 1200, media: { kind: "video_thumbnail" } } });
+  assert.deepEqual([li.profile, li.post?.counts, li.post?.media, li.post?.video], ["https://www.linkedin.com/in/ann", "1 reaction · 1,200 comments", true, true]);
   assert.equal(read({ details: { handle: "@ann", text: "Hi", media: { asset: "asset:x.jpg" } } }).profile, "https://x.com/ann");
-  assert.equal(read({ details: { text: "Hi", media: { asset: "asset:x.jpg" } } }).post?.media, true);
   const c = read({ link: "https://www.linkedin.com/in/bo", details: { type: "GTM", recent_posts: [["Dec 1", "Post", "One", "https://l.test/1"], ["", "", "", ""], ["", "", "", ""], ["Old", "", "", ""]] } });
   assert.deepEqual([c.profile, c.recent.length, c.recent[0].kind, c.facts], ["https://www.linkedin.com/in/bo", 3, "Post", [["Type", "GTM"]]]);
+});
+
+test("a task with no folder is described from its prompt", () => {
+  const a = fromPrompt("Screener", "claude", "Daily", "Write today's report. Clone https://github.com/me/research first, then follow `.claude/commands/screen.md`.");
+  assert.deepEqual([a.description, a.reads.map((r) => r.name)], ["Write today's report.", [".claude/commands/screen.md", "me/research"]]);
 });

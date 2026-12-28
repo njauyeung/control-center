@@ -6,18 +6,14 @@
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css">
 </head><body>
 <nav aria-label="Main" hidden>
-<button id="find" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m20 20-4.300-4.300"/></svg></button>
 <button data-v="overview" aria-label="Overview"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg></button>
 <button data-v="schedules" aria-label="Schedules"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></svg></button>
 <button data-v="queue" aria-label="Queue"><svg viewBox="0 0 24 24"><path d="M4 13l2.500-8h11L20 13v6H4z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg></button>
 <button data-v="agents" aria-label="Agents and memory"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg></button>
 <button data-v="preferences" aria-label="Preferences"><svg viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z"/></svg></button>
-<button data-v="health" aria-label="Health"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></button>
 <button data-v="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
 </nav>
 <main id="main" tabindex="-1"></main>
-<svg width="0" height="0" class="gf" aria-hidden="true"><filter id="gf" color-interpolation-filters="sRGB" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur in="SourceGraphic" stdDeviation="8" result="b"/><feColorMatrix in="b" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10"/></filter></svg>
-<div id="sp" role="dialog" aria-label="Search" aria-modal="true" inert><div class="veil"></div><div id="goo"></div><input id="si" type="search" placeholder="Search everything" aria-label="Search everything" autocomplete="off"><div id="sc"></div><div id="res"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js" type="module"></script>
 </body></html>

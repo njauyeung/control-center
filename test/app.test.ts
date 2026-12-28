@@ -17,8 +17,10 @@ before(async () => {
   const dir = mkdtempSync(join(tmpdir(), "repo-")), a = join(dir, "me-agents-abc/agents/jobs");
   mkdirSync(join(a, "data/queue"), { recursive: true });
   mkdirSync(join(a, "skills"), { recursive: true });
-  writeFileSync(join(dir, "me-agents-abc/README.md"), '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Drafts", daily |\n');
+  writeFileSync(join(dir, "me-agents-abc/README.md"), '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Drafts", daily |\n| [`agents/replies/`](x) | replies (Grok Bot) | Drafts replies | Routine "Daily replies", daily 7 AM |\n');
   writeFileSync(join(a, "instructions.md"), "Find jobs. Read `skills/" + long + ".md`.");
+  mkdirSync(join(dir, "me-agents-abc/agents/replies"), { recursive: true });
+  writeFileSync(join(dir, "me-agents-abc/agents/replies/instructions.md"), "Reply.");
   writeFileSync(join(a, "skills", long + ".md"), "A long name.");
   writeFileSync(join(a, "data/queue/1.json"), JSON.stringify({ id: "1", title: "Apply", rag: "red" }));
   const q = join(dir, "me-my-queue-abc/queues");
@@ -302,6 +304,19 @@ test("Grok Bot is woken, and only gets changes for its own schedules", async () 
   assert.deepEqual((await work("grok-bot", "LinkedIn")).changes, []);
   assert.deepEqual((await work("grok-bot", "Events")).changes.map((c: any) => [c.routine, c.action]), [["Luma", "run"]]);
   assert.ok(!JSON.stringify(await state()).includes("crsr_secret"));
+});
+
+test("a schedule known only from the agents repo can be paused and shows its last run", async () => {
+  const row = async () => (await state()).noted.find((r: any) => r.id === "note:replies");
+  assert.deepEqual([(await row()).enabled, (await row()).lastStatus], [true, ""]);
+  assert.equal((await app.call("change", { id: "note:replies", action: "pause" })).status, 200);
+  const change = (await work("grok-bot", "LinkedIn")).changes[0];
+  assert.equal(change.action, "pause");
+  assert.equal((await row()).enabled, true);
+  await tool("log_run", { agent: change.id, status: "ok", summary: "Paused" });
+  assert.equal((await row()).enabled, false);
+  await tool("log_run", { agent: "replies", status: "failed", summary: "No sign-in" });
+  assert.equal((await row()).lastStatus, "failed");
 });
 
 test("a Claude task moves here with its whole prompt, once", async () => {

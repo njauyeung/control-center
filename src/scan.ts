@@ -7,12 +7,12 @@ export type Agent = {
   reads: Read[]; missing: string[]; queue: number;
 };
 export type Item = {
-  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string; bot: string; about: About;
+  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
 };
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
   person: string; role: string; company: string; profile: string; url: string;
-  post?: { text: string; date: string; handle: string; counts: string; images: string[]; media: boolean; video: boolean };
+  post?: { text: string; date: string; handle: string; counts: string; media: boolean; video: boolean };
   recent: { date: string; kind: string; text: string; url: string }[];
   facts: [string, string][]; folder: string;
 };
@@ -77,17 +77,23 @@ function reads(folder: string, files: Map<string, string>, text: string, own: st
   return [[...found.values()].sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)), [...missing].sort()];
 }
 
+/** A scheduled task with no folder in the agents repo, described from its own prompt. */
+export function fromPrompt(name: string, bot: string, runs: string, prompt: string): Agent {
+  const [found] = reads("", new Map(), prompt, ""), files = [...new Set([...prompt.matchAll(FILE_REF)].map((m) => m[1]))];
+  return { name, bot, description: prompt.trim().match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? prompt.trim().slice(0, 200), runs, draft: false, words: words(prompt), missing: [], queue: 0,
+    reads: [...files.map((f) => ({ category: "How-to", name: f, words: 0 })), ...found] };
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const LINKEDIN = /^https:\/\/([a-z]+\.)?linkedin\.com\/in\//;
 function about(d: Record<string, unknown>): About {
   const x = (d.details && typeof d.details === "object" ? d.details : {}) as Record<string, any>, media = x.media && typeof x.media === "object" ? x.media : null, handle = str(x.handle).replace(/^@/, "");
-  const images = [...new Set([str(media?.src_url), ...(Array.isArray(media?.src_urls) ? media.src_urls.map(str) : [])])].filter((u) => u.startsWith("https://"));
   const counts = [["likes", "like"], ["reactions", "reaction"], ["replies", "reply", "replies"], ["comments", "comment"]].filter(([k]) => typeof x[k] === "number").map(([k, one, many]) => `${x[k].toLocaleString("en")} ${x[k] === 1 ? one : (many ?? `${one}s`)}`).join(" · ");
   const facts = ([["Type", x.type], ["Stage", x.stage], ["Location", x.location], ["Resume", x.resume], ["Found on", x.source_site], ["About", x.description], ["Notes", x.notes]] as const).flatMap(([k, v]) => (str(v) ? [[k, str(v)] as [string, string]] : []));
   return {
     person: str(d.person), role: str(d.role), company: str(d.company), url: str(d.link), folder: str(x.application_folder_link), facts,
     profile: str(x.profile_url) || (handle ? `https://x.com/${handle}` : LINKEDIN.test(str(d.link)) ? str(d.link) : ""),
-    ...(str(x.text) && { post: { text: str(x.text), date: str(x.date_display) || str(x.date_et), handle, counts, images, media: !!media, video: /video/.test(str(media?.kind)) } }),
+    ...(str(x.text) && { post: { text: str(x.text), date: str(x.date_display) || str(x.date_et), handle, counts, media: !!media, video: /video/.test(str(media?.kind)) } }),
     recent: (Array.isArray(x.recent_posts) ? x.recent_posts : []).filter(Array.isArray).slice(0, 3).map((r: unknown[]) => ({ date: str(r[0]), kind: str(r[1]), text: str(r[2]), url: str(r[3]) })),
   };
 }
@@ -100,7 +106,7 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
     const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
     const file = p.split("/").pop()!.replace(/\.json$/, "");
     return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: s("blocked") || s("check"), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), about: about(d) }];
+      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: s("blocked") || s("check"), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
   });
 }
 

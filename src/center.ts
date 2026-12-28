@@ -6,7 +6,7 @@ import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
-import { type Finding, findings, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
+import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
 import { type Preferences, readPreferences } from "./preferences.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
@@ -212,6 +212,22 @@ export class Center extends DurableObject<Env> {
   // What the page shows --------------------------------------------------------
 
   private routines(): Routine[] { return this.sql("select data from routines").map((r) => JSON.parse(r.data) as Routine).sort((a, b) => a.name.localeCompare(b.name)); }
+  /** Schedules a bot hasn't reported, taken from the agents repo's README, so they can still be opened and changed. */
+  private noted(s = this.snapshot()): (Routine & { noted: true })[] {
+    const known = this.routines();
+    return s.agents.filter((a) => !["claude", "duet"].includes(a.bot)).flatMap((a) => {
+      const name = a.runs.match(/"([^"]+)"/)?.[1] ?? a.name, id = `note:${a.name}`;
+      if (!a.runs || known.some((r) => r.bot === a.bot && r.name.toLowerCase() === name.toLowerCase())) return [];
+      const turned = this.one("select action from changes where routine = ? and status = 'ok' and action in ('pause', 'resume') order by at desc limit 1", id), ran = this.one("select at, status from runs where agent in (?, ?) order by id desc limit 1", a.name, name);
+      return [{ id, bot: a.bot, owner: "", name, schedule: a.runs.replace(/^.*?"[^"]+",?\s*/, "") || a.runs, enabled: turned?.action !== "pause", nextRun: "", lastRun: ran?.at ?? "", lastStatus: ran ? (ran.status === "failed" ? "failed" : "ok") : "", apps: [], prompt: "", noted: true as const }];
+    });
+  }
+  /** Claude's own scheduled tasks and this app's Claude jobs, unless a folder in the agents repo already covers them. */
+  private claudeOwn(s: Scan, jobs: Job[]): Agent[] {
+    const covered = (name: string) => s.agents.some((a) => a.name === name || a.runs.toLowerCase().includes(`"${name.toLowerCase()}"`));
+    return [...jobs.filter((j) => j.bot === "claude").map((j) => fromPrompt(j.name, "claude", describe(j.when), j.instructions)),
+      ...this.outside(jobs).filter((r) => r.bot === "claude").map((r) => fromPrompt(r.name, "claude", r.schedule, r.prompt))].filter((a, n, all) => !covered(a.name) && all.findIndex((x) => x.name === a.name) === n);
+  }
   private breaks() {
     return this.sql("select * from breaks order by id desc").map((b) => ({ ...b, state: b.came_back ? "came back" : b.fixed ? "fix holding" : "open" })) as Row[];
   }
@@ -247,11 +263,11 @@ export class Center extends DurableObject<Env> {
   state() {
     const s = this.snapshot(), hidden = new Set(this.sql("select agent, item from hidden").map((h) => `${h.agent}/${h.item}`)), jobs = this.jobs();
     return {
-      agents: s.agents, queue: this.answered(s).map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: this.findings(s),
+      agents: [...s.agents, ...this.claudeOwn(s, jobs)], queue: this.answered(s).map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: this.findings(s),
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
-      routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), routinesSeen: this.get<string>("routines-seen"),
+      routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", prefsRepo: this.repos()?.prefs ?? "", prefs: this.get<Preferences>("prefs") ?? { entries: [], rules: [] }, scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
@@ -433,7 +449,7 @@ export class Center extends DurableObject<Env> {
   /** Asks a bot to change a schedule it keeps itself. A newer request for the same schedule replaces one still waiting. */
   async changeRoutine(id: string, action: string, detail: string): Promise<Result<null>> {
     return this.wrap(async () => {
-      const r = this.routines().find((x) => x.id === id);
+      const r = [...this.routines(), ...this.noted()].find((x) => x.id === id);
       if (!r) throw new UserError("That schedule is gone. Refresh the page.");
       if (r.bot === "claude") throw new UserError("Claude can't change its own tasks from here. Move it to this app instead.");
       if (!ACTIONS.includes(action as Action)) throw new UserError("Pick pause, resume, run or adjust.");
@@ -752,7 +768,7 @@ export class Center extends DurableObject<Env> {
       return "Recorded.";
     }
     if (status === "failed" && !this.breaks().some((b) => b.agent === r.name && b.state !== "fix holding")) await this.addBreak(summary || "The run failed.", r.name);
-    await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${r.name} finished` : status === "waiting" ? `${r.name} needs you` : `${r.name} failed`, summary, status === "failed" ? "health" : "schedules");
+    await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${r.name} finished` : status === "waiting" ? `${r.name} needs you` : `${r.name} failed`, summary, status === "failed" ? "overview" : "schedules");
     return "Recorded.";
   }
   /** Adds a job from a chat with Claude. It stays off until the owner turns it on in the app. */
@@ -768,14 +784,14 @@ export class Center extends DurableObject<Env> {
     if (this.one("select 1 from decisions where id = ?", agent)) return this.finishDecision(agent, status, summary);
     this.sql("insert into runs(at, agent, status, summary) values(?,?,?,?)", now(), agent, status, short(summary, 300));
     this.sql("delete from runs where id <= (select max(id) from runs) - 1000");
-    if (status !== "ok") await this.notify("problems", status === "failed" ? `${agent} failed` : `${agent} is waiting for you`, summary, status === "failed" ? "health" : "queue");
+    if (status !== "ok") await this.notify("problems", status === "failed" ? `${agent} failed` : `${agent} is waiting for you`, summary, status === "failed" ? "overview" : "queue");
     return "Logged.";
   }
   async addBreak(what: string, agent = "", fromBot = false): Promise<Result<null>> {
     return this.wrap(async () => {
       if (!what.trim()) throw new UserError("Say what broke first.");
       this.sql("insert into breaks(opened, agent, what) values(?,?,?)", now(), agent, short(what.trim(), 300));
-      if (fromBot) await this.notify("problems", agent ? `${agent} hit a problem` : "Something broke", what, "health");
+      if (fromBot) await this.notify("problems", agent ? `${agent} hit a problem` : "Something broke", what, "overview");
       return null;
     });
   }
@@ -812,7 +828,7 @@ export class Center extends DurableObject<Env> {
     for (const b of new Set(rows.map((r) => r.bot))) if (!["claude", "duet"].includes(b)) this.saw(b);
     if (!partial && rows.some((r) => ["claude", "duet"].includes(r.bot))) this.set("routines-seen", now());
     const bad = rows.filter((r) => r.lastStatus.includes("fail") && before.get(r.id) !== r.lastStatus);
-    if (bad.length) await this.notify("problems", `${bad[0].name} failed`, bad.length > 1 ? `And ${bad.length - 1} more.` : "Its last run did not finish.", "health");
+    if (bad.length) await this.notify("problems", `${bad[0].name} failed`, bad.length > 1 ? `And ${bad.length - 1} more.` : "Its last run did not finish.", "overview");
     return `Saved ${rows.length} routines.`;
   }
 
