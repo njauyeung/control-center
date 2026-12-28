@@ -177,7 +177,7 @@ test("a Duet channel sleeps until the owner decides, then gets exactly that", as
   await app.call("repo", { repo: "me/agents", token: "", queue: "me/my-queue" });
   const s = await state(), item = s.queue.find((i: any) => i.id === "2");
   assert.deepEqual([item.bot, item.can, item.subject, s.channels.map((c: any) => [c.name, c.state])], ["duet", false, "Hello", [["jobs", ""]]]);
-  assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi" })).body.error, /Set up the jobs channel/);
+  assert.match((await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi" })).body.error, /Set up Duet/);
 
   // An older connection can't wait. It is told to stop, not to try again.
   assert.match(await tool("wait_for_work", { channel: "jobs" }), /can't wait/);
@@ -240,6 +240,35 @@ test("Muse collects a decision for an item that names it, once", async () => {
   assert.deepEqual((await work("muse")).decisions ?? [], []);
   await tool("log_run", { agent: got.decisions[0].id, status: "ok", summary: "Saved the note, removed the item" });
   assert.equal((await state()).queue.some((i: any) => i.id === "4"), false);
+});
+
+test("Everything takes work for every channel, and plain instructions with the list they refer to", async () => {
+  const tasks = new TasksClientExtension(), duet = new NewClient({ name: "duet", version: "1" }, { extensions: [tasks], versionNegotiation: { mode: "auto" } } as any);
+  await duet.connect(new NewTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${claudeKey}` } } }));
+  const open = async () => { const r: any = await tasks.callTool({ name: "wait_for_work", arguments: { channel: "#Everything" } }); return (r.task ?? r).taskId as string; };
+  const wake = async (id: string) => { for (let n = 0; n < 40; n++) { const t: any = await tasks.get(id); if (t.status === "completed") return JSON.parse(t.result.content[0].text); await new Promise((r) => setTimeout(r, 500)); } throw Error("never woke"); };
+  assert.match((await app.call("instruct", { text: "Hi" })).body.error, /Set up Duet/);
+  let id = await open();
+  await app.call("channel-test", { name: "everything" });
+  let got = await wake(id);
+  assert.match(got.how, /dispatcher/);
+  await tool("log_run", { agent: got.decisions[0].id, status: "ok", summary: got.decisions[0].text });
+  assert.ok((await state()).hub.tested);
+
+  id = await open();
+  assert.match((await app.call("instruct", { text: "x", channel: "nope" })).body.error, /channels/);
+  await app.call("instruct", { text: "Approve 1 as is", listed: [{ agent: "jobs", id: "2" }, { agent: "jobs", id: "gone" }] });
+  await app.call("instruct", { text: "Run every day", channel: "jobs" });
+  await app.call("change", { id: "trig_d", action: "resume" });
+  got = await wake(id);
+  assert.deepEqual(got.decisions.map((d: any) => [d.decision, d.channel, d.note, d.listed]), [["instruction", undefined, "Approve 1 as is", [{ number: 1, channel: "jobs", item: "2", title: "Moved", subject: "Hello", text: "Hi Sam" }]], ["instruction", "jobs", "Run every day", undefined]]);
+  assert.deepEqual(got.changes.map((c: any) => [c.channel, c.action]), [["jobs", "resume"]]);
+  await tool("log_run", { agent: got.decisions[0].id, status: "waiting", summary: "Which inbox?" });
+  const before = (await state()).routines.length;
+  await tool("save_routines", { partial: true, routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true, cron_expression: "0 9 * * *" }] });
+  const s = await state();
+  assert.deepEqual([s.routines.length, s.routines.find((r: any) => r.id === "trig_d").schedule, s.asks.map((a: any) => a.status).sort()], [before, "Daily 9:00 AM UTC", ["started", "waiting"]]);
+  await duet.close();
 });
 
 test("Grok Bot is woken, and only gets changes for its own schedules", async () => {

@@ -1,15 +1,23 @@
 # Duet
 
-**Status:** built and tested with a stand-in. The first wake-up test on a real channel is next.
+**Status:** built and tested with a stand-in. The first wake-up test on the real Duet is next.
 
-- `channels.ts`: the channels, their button wording, the message pasted into each one, and what comes with the work.
+- `channels.ts`: the message for Everything, the button wording per channel, and the rules that travel with the work.
 - `../../waits.ts`: the open calls.
 
 ## How it works
-1. A channel calls `wait_for_work` with its own name. It gets a task at once and sits idle. Checking on the task doesn't use the model.
-2. The owner approves, skips or asks for changes on a queue item, or changes one of the channel's schedules.
-3. The task completes with that work, and the channel wakes in the same thread. Answers made within a few seconds of each other arrive together.
-4. The channel does the work, updates its live source and `my-queue`, reports each item with `log_run`, and waits again.
+Duet's main channel, Everything, is the dispatcher, the same way one main Grok bot passes work to the others.
+
+1. Everything calls `wait_for_work` with channel "everything". It gets a task at once and sits idle. Checking on the task doesn't use the model.
+2. The owner answers a queue item, writes an instruction in their own words, or changes a schedule.
+3. The task completes with that work, each piece marked with its channel. Everything passes it on word for word and waits again straight away.
+4. The channel does the work, updates its live source and `my-queue`, and reports each item with `log_run`.
+
+Nothing is lost if a hand-off fails. Every item has its own id, and the owner is told when one hasn't been reported within three hours.
+
+An instruction carries the numbered list the owner was looking at, so "approve 1 to 3" is never a guess. If it is unclear, Duet does nothing and asks.
+
+A channel can also listen for itself with its own name. Whichever asks first gets the item, once.
 
 Work is only taken when the channel checks in, so nothing is lost while it isn't listening. A new wait for a channel ends the older one. Each wait renews itself after five days, because Claude follows a task for at most seven.
 
@@ -19,6 +27,10 @@ Work is only taken when the channel checks in, so nothing is lost while it isn't
 - If a channel goes quiet for 20 minutes, the owner is told at the next half-hour check.
 - Morning brief and Check-ins (Heartbeat) are built into Duet. Only the owner can switch them, on claude.ai/messages, under Settings, Notifications.
 - It can't be given whole jobs yet.
+
+## Find out
+- Can Everything pass a message or task to another channel by itself, or does it ask first?
+- Can a channel change its own schedule when Everything asks it to?
 
 ## What it can reach
 
@@ -33,8 +45,8 @@ Work is only taken when the channel checks in, so nothing is lost while it isn't
 | Use a browser with the owner's sign-ins | | |
 
 ## Done when
-- [ ] The wake-up test passes in contact-pipeline.
+- [ ] The wake-up test passes in Everything.
 - [ ] One approved contact lands in Attio, once, and leaves the queue.
 - [ ] A schedule paused from the app is paused in Duet.
-- [ ] linkedin-outreach and email-outreach pass the wake-up test.
+- [ ] Everything passes an item to its channel, and the channel reports it.
 - [ ] One approved email goes out exactly as written, once.

@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
 import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
-import { type Channel, CHANNELS, HOW_HERE, listen, PLAIN } from "./bots/duet/channels.ts";
+import { type Channel, CHANNELS, HOW_HERE, HOW_HUB, HUB, LISTEN, PLAIN } from "./bots/duet/channels.ts";
 import { HOW, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
@@ -231,7 +231,7 @@ export class Center extends DurableObject<Env> {
   state() {
     const s = this.snapshot(), hidden = new Set(this.sql("select agent, item from hidden").map((h) => `${h.agent}/${h.item}`)), jobs = this.jobs();
     return {
-      agents: s.agents, queue: this.answered(s).map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), channels: this.channels(s), findings: this.findings(s),
+      agents: s.agents, queue: this.answered(s).map((i) => ({ ...i, hidden: hidden.has(`${i.agent}/${i.id}`) })), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: this.findings(s),
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
@@ -448,22 +448,25 @@ export class Center extends DurableObject<Env> {
   private channelOf(r: { bot: string; name: string }, s = this.snapshot()): string { return r.bot === "duet" ? (s.agents.find((a) => a.bot === "duet" && a.runs.includes(r.name))?.name ?? "") : ""; }
   private channels(s = this.snapshot()) {
     return s.agents.filter((a) => a.bot === "duet" && (a.name in CHANNELS || s.queue.some((i) => i.agent === a.name))).map((a) => {
-      const c = this.one("select * from channels where name = ?", a.name), test = this.one("select status, result, at from decisions where agent = ? and action = 'test' order by at desc limit 1", a.name);
-      return { name: a.name, state: (c?.state ?? "") as string, seen: (c?.seen ?? "") as string, tested: (c?.tested ?? "") as string, message: listen(a.name), words: (CHANNELS[a.name] ?? PLAIN) as Channel, test: test ?? null };
+      return { ...this.ear(a.name), words: (CHANNELS[a.name] ?? PLAIN) as Channel };
     });
+  }
+  private ear(name: string) {
+    const c = this.one("select * from channels where name = ?", name), test = this.one("select status, result, at from decisions where agent = ? and action = 'test' order by at desc limit 1", name);
+    return { name, state: (c?.state ?? "") as string, seen: (c?.seen ?? "") as string, tested: (c?.tested ?? "") as string, test: test ?? null };
   }
   private hears(channel: string) {
     if (!channel) throw new UserError("Duet looks after that one itself, so it can't be changed from here.");
-    if (!this.one("select 1 from channels where name = ? and tested is not null", channel)) throw new UserError(`Set up the ${channel} channel in Settings, Duet first.`);
+    if (!this.one("select 1 from channels where name in (?, ?) and tested is not null", channel, HUB)) throw new UserError("Set up Duet in Settings first.");
   }
   /** Each open item with the owner's latest answer. Finished ones drop out before the bot has tidied its queue. */
   private answered(s: Scan) {
-    const last = new Map(this.sql("select * from decisions where action <> 'test' order by at").map((d) => [`${d.agent}/${d.item}`, d])), week = new Date(Date.now() - 7 * 864e5).toISOString();
-    const channels = new Map(this.channels(s).map((c) => [c.name, c])), bots = new Map(this.bots().map((b) => [b.id, b]));
+    const last = new Map(this.sql("select * from decisions where item <> '' order by at").map((d) => [`${d.agent}/${d.item}`, d])), week = new Date(Date.now() - 7 * 864e5).toISOString();
+    const channels = new Map(this.channels(s).map((c) => [c.name, c])), bots = new Map(this.bots().map((b) => [b.id, b])), hub = !!this.ear(HUB).tested;
     return s.queue.flatMap((i) => {
       const d = last.get(`${i.agent}/${i.id}`), bot = i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
       if (d?.status === "ok" && d.action !== "revise" && d.at > week) return [];
-      const can = bot === "duet" ? !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
+      const can = bot === "duet" ? hub || !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
       return [{ ...i, bot, can, words: channels.get(i.agent)?.words ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
     });
   }
@@ -483,10 +486,25 @@ export class Center extends DurableObject<Env> {
       return null;
     });
   }
+  /** The owner's own words, for one channel or for Everything to sort out. `listed` is what was on the screen, so "1-3" means something. */
+  async instruct(d: Row): Promise<Result<null>> {
+    return this.wrap(() => {
+      const note = String(d.text ?? "").trim(), s = this.snapshot(), channel = String(d.channel ?? "");
+      if (!note) throw new UserError("Write what you want done.");
+      if (channel && !s.agents.some((a) => a.name === channel && a.bot === "duet")) throw new UserError("That isn't one of Duet's channels.");
+      this.hears(channel || HUB);
+      const listed = (Array.isArray(d.listed) ? d.listed : []).slice(0, 60).flatMap((x: Row, n: number) => {
+        const i = s.queue.find((q) => q.agent === x?.agent && q.id === x?.id);
+        return i ? [{ number: n + 1, channel: i.agent, item: i.id, title: i.title, ...(i.subject && { subject: i.subject }), ...(i.draft && { text: i.draft }) }] : [];
+      });
+      this.sql("insert into decisions values(?,'duet',?,'',?,'instruction','','',?,?,?,'queued','')", crypto.randomUUID().slice(0, 8), channel || HUB, short(note, 80), note.slice(0, 4000), listed.length ? JSON.stringify(listed) : "", now());
+      return null;
+    });
+  }
   undecide(id: string) { this.sql("delete from decisions where id = ? and status = 'queued'", id); }
   async testChannel(name: string): Promise<Result<null>> {
     return this.wrap(() => {
-      if (!this.channels().some((c) => c.name === name)) throw new UserError("That channel isn't in your agents repo.");
+      if (name !== HUB && !this.channels().some((c) => c.name === name)) throw new UserError("That channel isn't in your agents repo.");
       if (this.one("select state from channels where name = ?", name)?.state !== "listening") throw new UserError(`${name} isn't listening yet. Send it its message first.`);
       this.sql("delete from decisions where agent = ? and action = 'test'", name);
       this.sql("insert into decisions values(?,'duet',?,'','Wake-up test','test',?,'','','',?,'queued','')", crypto.randomUUID().slice(0, 8), name, crypto.randomUUID().slice(0, 6), now());
@@ -511,7 +529,7 @@ export class Center extends DurableObject<Env> {
   private takeDecisions(by: "bot" | "agent", who: string) {
     const list = this.sql(`select * from decisions where ${by} = ? and status = 'queued' order by at`, who);
     for (const d of list) this.sql("update decisions set status = 'started', at = ? where id = ?", now(), d.id);
-    return list.map((d) => ({ id: d.id, agent: d.agent, ...(d.item && { item: d.item }), title: d.title, decision: d.action, ...(d.subject && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && { shown: d.shown }) }));
+    return list.map((d) => ({ id: d.id, ...((d.agent !== HUB || d.action !== "instruction") && { [d.bot === "duet" ? "channel" : "agent"]: d.agent }), ...(d.item && { item: d.item }), title: d.title, decision: d.action, ...(d.subject && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && (d.action === "instruction" ? { listed: JSON.parse(d.shown) } : { shown: d.shown })) }));
   }
 
   // Channels that listen ---------------------------------------------------------------
@@ -519,14 +537,15 @@ export class Center extends DurableObject<Env> {
   private heard(channel: string, state: string) { this.sql("insert into channels(name, seen, state) values(?,?,?) on conflict(name) do update set seen = excluded.seen, state = excluded.state", channel, now(), state); this.saw("duet"); }
   /** Marks everything waiting for a channel as handed over, or returns "" when nothing is. */
   private takeFor(channel: string): string {
-    const decisions = this.takeDecisions("agent", channel), list = this.sql("select * from changes where bot = 'duet' and owner = ? and status = 'queued' order by at", channel);
+    const hub = channel === HUB, decisions = hub ? this.takeDecisions("bot", "duet") : this.takeDecisions("agent", channel), list = this.sql("select * from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued' order by at", channel, HUB);
     for (const c of list) this.sql("update changes set status = 'started', at = ? where id = ?", now(), c.id);
     if (!decisions.length && !list.length) return "";
-    return JSON.stringify({ how: HOW_HERE, decisions, changes: list.map((c) => ({ id: c.id, routine: c.name, routine_id: c.routine, action: c.action, detail: c.detail })) });
+    return JSON.stringify({ how: hub ? HOW_HUB : HOW_HERE, decisions, changes: list.map((c) => ({ id: c.id, channel: c.owner, routine: c.name, routine_id: c.routine, action: c.action, detail: c.detail })) });
   }
   /** What a new wait gets straight away: work already here, or why it can't wait. "" means keep it open. */
   listen(channel: string, canWait: boolean): string {
-    const known = this.channels().map((c) => c.name);
+    channel = channel.trim().replace(/^#/, "").toLowerCase();
+    const known = [HUB, ...this.channels().map((c) => c.name)];
     if (!known.includes(channel)) return `There is no channel called "${channel}". Use one of: ${known.join(", ")}.`;
     this.heard(channel, canWait ? "listening" : "can't wait");
     const work = this.takeFor(channel);
@@ -534,6 +553,7 @@ export class Center extends DurableObject<Env> {
     return "Nothing is waiting, and this connection can't wait. Stop here and don't call this again. Tell the owner that this channel can't listen to Control Center yet.";
   }
   openWait(channel: string) {
+    channel = channel.trim().replace(/^#/, "").toLowerCase();
     const w = { id: crypto.randomUUID(), made: now(), polled: now() };
     this.sql("update waits set status = 'cancelled' where channel = ? and status = 'working'", channel);
     this.sql("insert into waits values(?,?,?,?,'working','')", w.id, channel, w.made, w.polled);
@@ -545,7 +565,7 @@ export class Center extends DurableObject<Env> {
     if (!w) return null;
     if (w.status === "working") {
       // A short pause lets several answers in a row go out together.
-      const newest = this.one("select max(at) at from (select at from decisions where agent = ?1 and status = 'queued' union all select at from changes where bot = 'duet' and owner = ?1 and status = 'queued')", w.channel)?.at;
+      const newest = this.one("select max(at) at from (select at from decisions where bot = 'duet' and (?1 = ?2 or agent = ?1) and status = 'queued' union all select at from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued')", w.channel, HUB)?.at;
       if (newest && Date.now() - Date.parse(newest) > 8000) w.result = this.takeFor(w.channel);
       else if (Date.now() - Date.parse(w.made) > RENEW_MS) w.result = "Nothing new. Call wait_for_work again with the same channel to keep listening.";
       if (w.result) { w.status = "completed"; w.polled = now(); this.sql("update waits set status = 'completed', result = ?, polled = ? where id = ?", w.result, w.polled, id); }
@@ -575,7 +595,7 @@ export class Center extends DurableObject<Env> {
     this.sql("update decisions set status = 'failed', result = 'It was handed over, but never reported back.' where status = 'started' and at < ?", before(180));
     for (const c of this.sql("select name from channels where state = 'listening' and seen < ?", before(20))) {
       this.sql("update channels set state = 'stopped' where name = ?", c.name);
-      await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send the channel its message again from Settings, Duet.", "settings");
+      await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     this.sql("delete from decisions where at < ?", before(120 * 24 * 60));
@@ -748,7 +768,8 @@ export class Center extends DurableObject<Env> {
   }
   reopenBreak(id: number) { this.sql("update breaks set came_back = ? where id = ? and fixed is not null", now(), id); }
 
-  async saveRoutines(list: Row[], owner = ""): Promise<string> {
+  /** `partial` is a few changed schedules, not the whole list, so the others stay. */
+  async saveRoutines(list: Row[], owner = "", partial = false): Promise<string> {
     const known = new Set(this.bots().map((b) => b.id)), odd = list.find((r) => !known.has(r.bot));
     if (odd) return `There is no bot "${odd.bot}". Use one of: ${[...known].join(", ")}.`;
     const had = new Map(this.routines().map((r) => [r.id, r]));
@@ -765,11 +786,11 @@ export class Center extends DurableObject<Env> {
       // Claude lists Duet's routines with its own, so a new list from either replaces both.
       const from = new Set(rows.map((r) => r.bot));
       if (from.has("claude") || from.has("duet")) from.add("claude").add("duet");
-      for (const b of from) this.sql("delete from routines where bot = ? and coalesce(json_extract(data, '$.owner'), '') = ?", b, owner);
+      if (!partial) for (const b of from) this.sql("delete from routines where bot = ? and coalesce(json_extract(data, '$.owner'), '') = ?", b, owner);
       for (const r of rows) this.sql("insert or replace into routines values(?,?,?)", r.id, r.bot, JSON.stringify(r));
     });
     for (const b of new Set(rows.map((r) => r.bot))) if (!["claude", "duet"].includes(b)) this.saw(b);
-    if (rows.some((r) => ["claude", "duet"].includes(r.bot))) this.set("routines-seen", now());
+    if (!partial && rows.some((r) => ["claude", "duet"].includes(r.bot))) this.set("routines-seen", now());
     const bad = rows.filter((r) => r.lastStatus.includes("fail") && before.get(r.id) !== r.lastStatus);
     if (bad.length) await this.notify("problems", `${bad[0].name} failed`, bad.length > 1 ? `And ${bad.length - 1} more.` : "Its last run did not finish.", "health");
     return `Saved ${rows.length} routines.`;

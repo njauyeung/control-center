@@ -6,7 +6,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.4 Control.** The app owns Claude's schedules: pause, run, edit, switch models, and learn from past problems. Replaces chat.
 - [x] **0.5 Sturdier.** One Claude task for every model, an alert when a run goes quiet, and backup.
 - [ ] **0.6 One adapter per bot.** The folders are in `src/bots/`, each with its own plan and checklist. Claude is built, and so is the shared side: collecting work, changing schedules and moving a job between bots by hand. Each bot now finishes its own folder with `src/bots/BUILD.md`.
-- [x] **0.7 Decisions flow back.** Approve, edit, skip or ask for changes in the queue, and Duet channels wake to act on it. Prove it on real channels: contact-pipeline first, email last.
+- [x] **0.7 Decisions flow back.** Approve, edit, skip or ask for changes in the queue, or write an instruction, and Duet wakes and passes it to the right channel. Prove it on real channels: contact-pipeline first, email last.
 - [ ] **0.8 Switch bots.** See the plan below.
 - [ ] **0.9 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
@@ -20,7 +20,7 @@ One shared connector at `/mcp`, and one adapter file per bot in `src/bots/`. Cla
 |---|---|---|
 | Claude | At once, through the runner's API trigger | It stops sending the start |
 | Grok Bot | At once, through a routine's webhook | It stops sending the start |
-| Duet | At once, because each channel keeps a call open | The channel switches its own schedule off |
+| Duet | At once, because its main channel keeps a call open | The channel switches its own schedule off |
 | Muse | At its next check-in | The check-in gets no work |
 
 Each adapter says what its bot can do (start, stop, report, take decisions). The page only shows controls that bot supports. Each has its own test: start or check in, read the agents repo, report back. A bot can't be given work until its test passes.

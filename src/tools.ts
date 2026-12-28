@@ -16,8 +16,8 @@ export type ToolName = "wait_for_work" | "get_work" | "save_job" | "log_run" | "
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
-    description: "Only for a Claude Duet channel the owner asked to listen. Stays open until the owner decides something for that channel in Control Center, then returns it. Sit idle while it waits. Open one at a time, and never call it in a loop.",
-    inputSchema: z.object({ channel: z.string().describe("The channel's name, for example email-outreach") }),
+    description: "Only for Claude Duet, in the channel the owner asked to listen. Stays open until the owner decides something for that channel in Control Center, then returns it. Sit idle while it waits. Open one at a time, and never call it in a loop.",
+    inputSchema: z.object({ channel: z.string().describe('"everything" for the main channel, which passes work on, or one channel by name') }),
   }, async (a, ctx) => {
     const can = declaresTasksExtension(ctx), r = await center.listen(a.channel, can);
     return r || !can ? text(r) : waits.create(ctx, { context: { channel: a.channel }, ttlMs: TTL_MS, pollIntervalMs: POLL_MS });
@@ -58,6 +58,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
     description: "Replace the saved list of scheduled routines. First list all your scheduled tasks or routines, then pass every one here, including paused ones.",
     inputSchema: z.object({
       reporter: z.string().default("").describe("Only for Grok Bot: the name of the bot reporting, so other bots' lists are kept"),
+      partial: z.boolean().default(false).describe("True when this is only the schedules that just changed, so the rest are kept"),
       routines: z.array(z.object({
         id: z.string().optional(), name: z.string(), bot: z.string().describe('Who runs it: "grok-bot", "muse", "duet" (a Claude task with a hearth_channel_id) or "claude"'),
         cron_expression: z.string().optional(), schedule: z.string().optional().describe("In plain words, if there is no cron expression"), enabled: z.boolean(), next_run_at: z.string().optional(), last_run_at: z.string().optional(),
@@ -65,7 +66,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
         prompt: z.string().optional().describe("The whole prompt, word for word, so the owner can move the task into the app"), model: z.string().optional(),
       })).min(1),
     }),
-  }, async (a) => text(await center.saveRoutines(bot === "claude" ? a.routines : a.routines.map((r) => ({ ...r, bot })), a.reporter.trim()))),
+  }, async (a) => text(await center.saveRoutines(bot === "claude" ? a.routines : a.routines.map((r) => ({ ...r, bot })), a.reporter.trim(), a.partial))),
 
   list_agents: ({ server, center }) => server.registerTool("list_agents", { title: "List agents", annotations: read, description: "Every agent, which bot runs it, when, and how many items are waiting." },
     async () => text(await center.listAgents())),
