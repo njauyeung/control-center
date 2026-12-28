@@ -10,7 +10,7 @@ import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } fr
 import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { connect, PASSWORD, start } from "./local.ts";
 
-let app: Awaited<ReturnType<typeof start>>, bot: Client, claudeKey = "", queueUp = true;
+let app: Awaited<ReturnType<typeof start>>, bot: Client, claudeKey = "", queueUp = true, reads = 0;
 const long = "x".repeat(110);
 
 before(async () => {
@@ -37,7 +37,7 @@ before(async () => {
   writeFileSync(join(log, "preferences/saving-files.md"), "# Saving files\n\n- Sort by topic.\n");
   const pack = (name: string) => execFileSync("tar", ["--format=pax", "-czf", "-", "-C", dir, name]);
   const agents = pack("me-agents-abc"), queues = pack("me-my-queue-abc"), prefs = pack("me-my-preferences-abc");
-  app = await start((url) => (url.includes("/me/my-queue/") ? (queueUp ? queues : null) : url.includes("/me/my-preferences/") ? prefs : agents));
+  app = await start((url) => (reads++, url.includes("/me/my-queue/") ? (queueUp ? queues : null) : url.includes("/me/my-preferences/") ? prefs : agents));
 });
 after(async () => { for (const c of signedIn.values()) await c.close(); await bot?.close(); await app.mf.dispose(); });
 
@@ -54,6 +54,10 @@ test("reads the agents repo", async () => {
   assert.equal((await app.call("repo", { repo: "https://github.com/me/agents", token: "good" })).status, 200);
   const s = (await app.call("state")).body;
   assert.deepEqual([s.agents[0].name, s.agents[0].missing, s.queue[0].title, s.repo], ["jobs", [], "Apply", "me/agents"]);
+  // The first visit after an app update reads the repos again. Later ones don't.
+  const after = reads;
+  await app.call("state");
+  assert.ok(after > 1 && reads === after);
 });
 
 test("reads tasks from their own repo, and keeps the last good copy", async () => {

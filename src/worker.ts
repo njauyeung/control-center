@@ -31,7 +31,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
   if (!(await c.signedIn(cookie(request)))) return json({ error: "Sign in again.", signIn: true, setPassword: (env.APP_PASSWORD ?? "").length < 12 }, 401);
 
   if (!post) switch (path) {
-    case "state": return json({ ...(await c.state()), build: env.VERSION?.id ?? "" });
+    case "state": await c.catchUp(env.VERSION?.id ?? ""); return json({ ...(await c.state()), build: env.VERSION?.id ?? "" });
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
     case "push-key": return json({ key: await c.pushKey() });

@@ -190,6 +190,12 @@ export class Center extends DurableObject<Env> {
     }
   }
 
+  /** An updated app may look for details the saved copy doesn't have, so the first visit after an update reads the repos again. */
+  async catchUp(build: string) {
+    if (!this.repos() || this.get<string>("read-by") === build) return;
+    this.set("read-by", build);
+    await this.refresh();
+  }
   async refresh(): Promise<Result<null>> {
     return this.wrap(async () => {
       const r = this.repos();
