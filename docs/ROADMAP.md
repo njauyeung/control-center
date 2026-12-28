@@ -4,20 +4,21 @@ Each step is useful on its own. Don't start one until the step before it is in d
 
 - [x] **0.2 On your phone.** Web app, notifications, connector.
 - [x] **0.4 Control.** The app owns Claude's schedules: pause, run, edit, switch models, and learn from past problems. Replaces chat.
-- [ ] **0.5 One adapter per bot.** See the plan below.
-- [ ] **0.6 Decisions flow back.** See the plan below.
-- [ ] **0.7 Switch bots.** See the plan below.
-- [ ] **0.8 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
-- [ ] **0.9 Trends.** Keep daily run and queue counts to show what is growing.
+- [x] **0.5 Sturdier.** One Claude task for every model, an alert when a run goes quiet, and backup.
+- [ ] **0.6 One adapter per bot.** See the plan below.
+- [ ] **0.7 Decisions flow back.** See the plan below.
+- [ ] **0.8 Switch bots.** See the plan below.
+- [ ] **0.9 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
+- [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.
 
-## Plan for 0.5 to 0.7 (proposed 2026-12-27)
+## Plan for 0.6 to 0.8 (proposed 2026-12-27)
 
 One shared connector at `/mcp`, and one adapter file per bot in `src/bots/`. Claude and Duet get separate adapters: they share an account, but only Claude can be started from outside.
 
 | Bot | How a run starts | How the app switches a job off |
 |---|---|---|
-| Claude | At once, through a runner's API trigger | It stops sending the start |
+| Claude | At once, through the runner's API trigger | It stops sending the start |
 | Grok Bot | At once, through a routine's webhook | It stops sending the start |
 | Duet | At its next check-in | The check-in gets no work |
 | Muse | At its next check-in | The check-in gets no work |

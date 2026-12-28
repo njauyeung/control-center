@@ -21,8 +21,8 @@ Every push to `main` updates the app by itself.
 ## How a job runs
 
 1. The app keeps each job's schedule, instructions, extra context and model.
-2. When a job is due, the app starts one saved Claude task, called a runner. There is one runner per model.
-3. The runner does the job, then reports back through the connector. You get a notification.
+2. When a job is due, the app starts one saved Claude task, called the runner, and tells it which model to use.
+3. The runner hands the work to that model, then reports back through the connector. You get a notification, including when a run goes quiet and never reports back.
 
 The connector is a private MCP server at `/mcp`. Claude signs in to it once. Other bots can use it to report their own schedules and runs.
 
@@ -37,6 +37,10 @@ Each agent is a folder with `agents/<name>/instructions.md`. These parts are opt
 - `hooks/`, `skills/`, `tools/`, `data/`: used to sort what an agent reads
 - `data/queue/*.json`: one file per open item, with `title`, `rag` (`red`, `amber` or `green`), `rag_reason`, `action`, `added`, `link` and `draft`
 - A table in the repo's README with the columns Folder, Channel, What it does and Runs
+
+## Backup
+
+Settings has a download of your jobs, past problems and run history, without any keys. Restoring it adds what is missing and leaves jobs switched off.
 
 ## What is private
 

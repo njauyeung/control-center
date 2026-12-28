@@ -48,7 +48,7 @@ test("refuses anything that would bill per use", () => {
 
 test("explains a refused run", async () => {
   const reply = (status: number) => (async () => new Response("{}", { status })) as unknown as typeof fetch;
-  const run = { run_id: "1", job: "b", instructions: "hi", context: "", known_problems: [] };
+  const run = { run_id: "1", job: "b", model: "opus", instructions: "hi", context: "", known_problems: [] };
   await assert.rejects(fire({ url: link, key: "k" }, run, reply(401)), /refused the token/);
   await assert.rejects(fire({ url: link, key: "k" }, run, reply(429)), /limit/);
   await assert.rejects(fire({ url: link, key: "k" }, { ...run, context: "x".repeat(66_000) }, reply(200)), /too long/);

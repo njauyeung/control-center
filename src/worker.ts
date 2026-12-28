@@ -33,6 +33,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
   if (!post) switch (path) {
     case "state": return json(await c.state());
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
+    case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
     case "push-key": return json({ key: await c.pushKey() });
   }
   else switch (path) {
@@ -44,9 +45,10 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
     case "job-run": return out(await c.runJob(s("id")));
     case "job-remove": await c.removeJob(s("id")); return json({ ok: true });
-    case "runner": return out(await c.connectRunner(s("model"), s("url"), s("key")));
-    case "runner-test": return out(await c.testRunner(s("model")));
-    case "runner-drop": return out(await c.dropRunner(s("model")));
+    case "runner": return out(await c.connectRunner(s("url"), s("key")));
+    case "runner-test": return out(await c.testRunner());
+    case "runner-drop": return out(await c.dropRunner());
+    case "restore": return out(await c.restore(d));
     case "hide": await c.hide(s("agent"), s("id"), d.on === true); return json({ ok: true });
     case "key": return out(await c.makeKey(s("id")));
     case "key-drop": await c.dropKey(s("id")); return json({ ok: true });
@@ -128,5 +130,5 @@ export default {
     }
     return provider(url.origin).fetch(request, env, ctx);
   },
-  async scheduled(_: ScheduledController, env: AppEnv) { await center(env).refresh(); },
+  async scheduled(_: ScheduledController, env: AppEnv) { await center(env).tick(); },
 } satisfies ExportedHandler<AppEnv>;

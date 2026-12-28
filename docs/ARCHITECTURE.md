@@ -25,9 +25,11 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 
 ## Why the app keeps the clock
 
-Claude lets another app start a saved task. It has no way to pause one, edit it or pick its model from outside. So the app holds all of that itself, and Claude only gets a start signal with the instructions inside. The model belongs to the saved task, which is why there is one runner per model.
+Claude lets another app start a saved task. It has no way to pause one, edit it or pick its model from outside. So the app holds all of that itself, and Claude only gets a start signal with the instructions inside. 
 
-One alarm is set for the next job due. Each job's clock moves on before its run starts, so an interruption can skip a run but never start it twice. A run is never retried for the same reason. A job more than three hours late is recorded as missed instead of started.
+There is one saved task, not one per model. It starts on Sonnet and hands each job to a helper on the model the job names, by family name, so new versions need no change here. That makes the model an instruction and not a locked setting, so every run reports which model did the work and the app flags a mismatch.
+
+One alarm is set for the next job due. Each job's clock moves on before its run starts, so an interruption can skip a run but never start it twice. A run is never retried for the same reason. A job more than three hours late is recorded as missed instead of started. A run that starts and says nothing for three hours is marked as having no report, and you are told.
 
 ## Add a bot
 
