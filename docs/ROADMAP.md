@@ -9,7 +9,8 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.7 Decisions flow back.** Approve, edit, skip or ask for changes in the queue, or write an instruction, and Duet wakes and passes it to the right channel. Prove it on real channels: contact-pipeline first, email last.
 - [x] **0.11 Reports.** Bots save whole briefings, to read in one place. Agents and memory moved into Settings.
 - [ ] **0.8 Switch bots.** See the plan below.
-- [ ] **0.9 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
+- [x] **0.9 Flow map.** Draws trigger, reads, approval and output for each agent from its Connections table. Steps the owner adds join agents and can become jobs.
+- [ ] **0.12 Chains.** Start a step when everything that feeds it has finished, instead of at a set time. Only for steps the owner has turned on.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.
 

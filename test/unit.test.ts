@@ -5,6 +5,7 @@ import { checkLink, fire } from "../src/bots/claude/start.ts";
 import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
+import { place, trees } from "../public/flow.js";
 import { findings, fromPrompt, readQueues, type Routine, scan, schedule } from "../src/scan.ts";
 
 const files = new Map([
@@ -131,4 +132,27 @@ test("an item carries the post, person and recent activity it is about", () => {
 test("a task with no folder is described from its prompt", () => {
   const a = fromPrompt("Screener", "claude", "Daily", "Write today's report. Clone https://github.com/me/research first, then follow `.claude/commands/screen.md`.");
   assert.deepEqual([a.description, a.reads.map((r) => r.name)], ["Write today's report.", [".claude/commands/screen.md", "me/research"]]);
+});
+
+test("reads an agent's workflow from its Connections table", () => {
+  const table = ["| App | Used for | Access |", "|---|---|---|", "| GitHub: `me/agents` | this folder | read |", "| GitHub: `me/my-voice` | voice | read first; push only on approve |", "| Microsoft 365 (OneDrive) | log | read/write the log only |",
+    "| Gmail: a@b.test | replies | read; send after the owner's yes |", "| LinkedIn | posted by hand | never write |", "| MCP (Control Center) | `save_report`, then `log_run` | write |"].join("\n");
+  const [a] = scan(new Map([["agents/new/instructions.md", `---\nname: new\nafter: one, two\n---\n## Connections\n${table}\n\n## Files\n| x | y | write |`]]), BOTS, "duet", "me/agents").agents;
+  assert.deepEqual(a.flow.reads.map((r) => r.name), ["my-voice", "OneDrive", "Gmail"]);
+  assert.deepEqual(a.flow.writes.map((w) => [w.name, w.asks]), [["my-voice", true], ["OneDrive", false], ["Gmail", true], ["Reports tab", false]]);
+  assert.deepEqual([a.flow.after, a.flow.asks, a.home], [["one", "two"], true, "agents/new/instructions.md"]);
+  const p = fromPrompt("Screener", "claude", "Daily", "The repo me/research is attached. Write it, then commit and push to main. Finish with SendUserMessage.");
+  assert.deepEqual([p.flow.reads.map((r) => r.name), p.flow.writes.map((w) => w.name), p.home], [["research"], ["research", "Message to you"], ""]);
+});
+
+test("the map links jobs, keeps boxes apart and survives a circle", () => {
+  const job = (name: string, after: string[] = [], more = {}) => ({ name, bot: "claude", botName: "Claude", after, reads: [{ name: "Web", use: "" }], writes: [{ name: "Reports", use: "", asks: false }, { name: "Mail", use: "", asks: true }], asks: true, queue: 2, start: { title: "On", sub: "" }, ...more });
+  const jobs = [job("a"), job("b"), job("both", ["a", "b"]), job("alone"), job("lost", ["gone"])], groups = trees(jobs);
+  assert.deepEqual(groups.map((g: any) => g.map((j: any) => j.name)), [["a", "b", "both"], ["alone"], ["lost"]]);
+  const p = place(groups[0]), at = (n: string) => p.nodes.find((x: any) => x.title === n && x.kind === "agent");
+  assert.ok(at("both").x > at("a").x && at("a").x === at("b").x);
+  assert.equal(p.edges.filter((e: any) => e.join).length, 2);
+  for (const m of p.nodes) for (const o of p.nodes) assert.ok(m === o || Math.abs(m.x - o.x) >= p.w || Math.abs(m.y - o.y) >= p.h, `${m.title} overlaps ${o.title}`);
+  assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.y >= 0 && n.x + p.w <= p.width && n.y + p.h <= p.height));
+  assert.ok(place([job("a", ["b"]), job("b", ["a"])]).nodes.length > 0);
 });

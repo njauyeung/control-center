@@ -4,8 +4,11 @@ import type { Bot } from "./bots/index.ts";
 export type Read = { category: string; name: string; words: number };
 export type Agent = {
   name: string; bot: string; description: string; runs: string; draft: boolean; words: number;
-  reads: Read[]; missing: string[]; queue: number;
+  reads: Read[]; missing: string[]; queue: number; flow: Flow;
+  /** Its instructions file, or "" for a task that is only a prompt. */ home: string;
 };
+/** One job from start to finish, for the workflow map. `asks` means the owner has to say yes first. */
+export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
 export type Item = {
   id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
 };
@@ -78,10 +81,53 @@ function reads(folder: string, files: Map<string, string>, text: string, own: st
   return [[...found.values()].sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)), [...missing].sort()];
 }
 
+const REPORTS = "Reports tab";
+/** What to call the thing in the first column of a Connections table. */
+function called(cell: string): string[] {
+  const repo = cell.match(/`[\w-]+\/([\w.-]+)`/)?.[1], page = cell.match(/^Claude artifact.*\(([^)]+)\)/)?.[1];
+  if (/^(GitHub|Plugin)\b/i.test(cell)) return [repo ?? plain(cell).replace(/^\w+:?\s*/, "").replace(/ in this repo.*/, "").replace(/\/$/, "").split("/").pop()!];
+  if (page) return [page];
+  if (/^artifact/i.test(cell)) return ["Claude artifact"];
+  if (/^(built-in )?x\b/i.test(cell)) return ["X"];
+  const apps = APPS.filter(([app, re]) => re.test(cell) || (app === "LinkedIn" && /\bLinkedIn\b/.test(cell))).map(([app]) => app);
+  return apps.length ? apps : [plain(cell).replace(/\s*[(:].*$/, "")];
+}
+/** Turns an agent's Connections table into what it reads, what it writes and what waits for the owner. */
+function flow(meta: Record<string, string>, body: string, own: string): Flow {
+  const after = (meta.after ?? "").split(",").map((x) => x.trim()).filter(Boolean), reads = new Map<string, string>(), writes = new Map<string, { use: string; asks: boolean }>();
+  const rows = (body.match(/^## Connections\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "").split("\n").filter((l) => l.startsWith("|")).slice(2).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+  let asks = false;
+  for (const [app = "", used = "", access = ""] of rows) {
+    const use = plain(used);
+    if (/control center/i.test(app)) { if (/save_report/.test(used)) writes.set(REPORTS, { use: "The full report", asks: false }); continue; }
+    if (/my-queue\b/.test(app)) { asks = true; continue; }
+    if (/approval surface/i.test(used)) { asks = true; continue; }
+    // Every agent reads these two, so drawing them each time would only add noise.
+    if (/my-preferences\b/.test(app) || app.includes(`\`${own}\``)) continue;
+    for (const name of called(app)) for (const part of access.replace(/never \w+/gi, "").split(";")) {
+      if (/\bread\b/i.test(part)) reads.set(name, reads.get(name) ?? use);
+      if (/^plugin/i.test(app) || !/\b(writes?|written|sends?|push|commit|create|post|drafts?)\b/i.test(part)) continue;
+      const wait = /\b(approv\w*|sign-?off|finalize|nate\w*|owner|build)\b/i.test(part), had = writes.get(name);
+      writes.set(name, { use: had?.use ?? use, asks: wait || !!had?.asks });
+    }
+  }
+  const out = [...writes].map(([name, w]) => ({ name, ...w }));
+  return { after, reads: [...reads].map(([name, use]) => ({ name, use })), writes: out, asks: asks || out.some((w) => w.asks) };
+}
+/** The same for a task that is only a prompt. It can only show what the prompt says outright. */
+function promptFlow(prompt: string, apps: string[]): Flow {
+  const repo = prompt.match(/\brepo ([\w-]+\/[\w.-]+\w)/)?.[1].split("/")[1], out: string[] = [], edits = /\b(create|update)_event\b/.test(prompt);
+  if (repo && /\b(commit and push|then push|and push)\b/i.test(prompt)) out.push(repo);
+  if (edits) out.push("Google Calendar");
+  if (/save_report/.test(prompt)) out.push(REPORTS);
+  if (/SendUserMessage/.test(prompt)) out.push("Message to you");
+  return { after: [], reads: [...new Set([...(repo ? [repo] : []), ...apps])].map((name) => ({ name, use: "" })), writes: out.map((name) => ({ name, use: "", asks: false })), asks: false };
+}
+
 /** A scheduled task with no folder in the agents repo, described from its own prompt. */
 export function fromPrompt(name: string, bot: string, runs: string, prompt: string): Agent {
   const [found] = reads("", new Map(), prompt, ""), files = [...new Set([...prompt.matchAll(FILE_REF)].map((m) => m[1]))];
-  return { name, bot, description: prompt.trim().match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? prompt.trim().slice(0, 200), runs, draft: false, words: words(prompt), missing: [], queue: 0,
+  return { name, bot, description: prompt.trim().match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? prompt.trim().slice(0, 200), runs, draft: false, words: words(prompt), missing: [], queue: 0, home: "", flow: promptFlow(prompt, found.filter((r) => r.category === "Apps and web").map((r) => r.name)),
     reads: [...files.map((f) => ({ category: "How-to", name: f, words: 0 })), ...found] };
 }
 
@@ -128,7 +174,7 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
     agents.push({
       // instructions.md is enough on its own. Its bot: and schedule: lines win, and the README table fills in what it leaves out.
       name, bot: bots.find((b) => [b.id, b.name.toLowerCase()].includes((meta.bot ?? "").toLowerCase()))?.id ?? whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
-      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length,
+      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length, home: path, flow: flow(meta, body, repo),
     });
   }
   return { agents, queue: urgentFirst(queue) };
@@ -148,7 +194,7 @@ export function readQueues(files: Map<string, string>): Queues {
 /** An agent with a folder in the queue repo is read only from there, so finished items in an old copy don't come back. */
 export function withQueues(s: Scan, q: Queues): Scan {
   const queue = urgentFirst([...s.queue.filter((i) => !q.folders.includes(i.agent)), ...q.items]);
-  return { agents: s.agents.map((a) => ({ ...a, queue: queue.filter((i) => i.agent === a.name).length })), queue };
+  return { agents: s.agents.map((a) => ({ ...a, queue: queue.filter((i) => i.agent === a.name).length, flow: { ...a.flow, asks: a.flow.asks || q.folders.includes(a.name) } })), queue };
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

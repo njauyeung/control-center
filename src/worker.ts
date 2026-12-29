@@ -62,6 +62,9 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "bot-remove": await c.removeBot(s("id")); return json({ ok: true });
     case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
     case "phone-remove": await c.removePhone(s("endpoint")); return json({ ok: true });
+    case "step-save": return out(await c.saveStep(d));
+    case "step-job": return out(await c.stepJob(s("id")));
+    case "step-remove": return out(await c.removeStep(s("id")));
     case "report-remove": await c.removeReport(s("id")); return json({ ok: true });
     case "alert": await c.setAlert(s("kind"), d.on === true); return json({ ok: true });
     case "repair": return out(await c.repair(s("key"), s("note")));

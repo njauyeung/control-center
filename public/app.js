@@ -1,8 +1,9 @@
+import { place, trees } from "./flow.js";
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { agent: "", rag: "", from: "" }, pf = { bot: "", status: "" }, rf = { bot: "", agent: "" };
+const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "", fit: false };
 /** Reports already opened, so redrawing the page doesn't fetch them again. */
 const bodies = new Map();
 
@@ -51,6 +52,7 @@ const refresh = () => el("button", { class: "btn", onclick: change("refresh", {}
 const ICON = {
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   bin: '<path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.500"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   heart: '<path d="M12 20S4 15 4 9.300A4.200 4.200 0 0 1 12 7a4.200 4.200 0 0 1 8 2.300C20 15 12 20 12 20z"/>', reply: '<path d="M20 11.500a7.500 7.500 0 0 1-11 6.600L4 19.500l1.400-4.600A7.500 7.500 0 1 1 20 11.500z"/>',
 };
 const icon = (k) => { const e = el("span", { class: "ic", "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`; return e; };
@@ -219,10 +221,24 @@ function paper(r, body) {
   addEventListener("afterprint", () => { document.title = was; $("paper")?.remove(); }, { once: true });
   print();
 }
-const unread = () => { const c = S.reports.filter((r) => !r.seen).length; return c ? `${c} you haven’t opened.` : "You’ve opened them all."; };
+const unread = () => { const c = S.reports.filter((r) => !r.seen).length, d = S.prefs.entries.filter((e) => e.status === "pending").length; return `${c ? `${n(c, "report")} to open` : "No new reports"}${d ? `, ${n(d, "preference")} to decide` : ""}.`; };
+const localDay = (t) => new Date(t).toLocaleDateString("en-CA");
+/** One thing a bot logged to your preferences, and the button that makes it stick. */
+function prefRow(e) {
+  const start = `Make entry ${e.id} permanent`, req = `${start}. In ${S.prefsRepo}, follow its AGENTS.md: add the entry's proposed preference to the matching file in preferences/, set the entry's status to approved, and commit both to main. Do this yourself; it isn't work for a channel. If it contradicts a preference already there, change nothing and ask me.`;
+  const permanent = () => {
+    const ask = S.asks.find((a) => a.note.startsWith(start)), idea = e.parts.find((p) => /^proposed/i.test(p.title))?.text ?? "";
+    if (e.status !== "pending" || !idea || /^none\b/i.test(idea)) return null;
+    if (ask && ask.status !== "failed") return el("p", { class: "s" }, dot(ask.status === "ok" ? "green" : "amber"), { queued: WAIT(), started: "Duet is adding it now", ok: "Added. It shows here after the next refresh", waiting: "Duet needs you" }[ask.status], ask.result ? `: ${ask.result}` : ".");
+    return [ask && el("p", { class: "s" }, dot("red"), `Didn’t work: ${ask.result}`), el("div", { class: "bar" }, S.hub.tested ? el("button", { class: "btn pri", onclick: change("instruct", { text: req }, "Sent to Duet") }, "Make permanent") : copy(req, "Copy request to make it permanent")), el("p", { class: "m s" }, S.hub.tested ? "Duet adds it to the preferences every bot reads." : "Paste it to any bot that can edit your preferences repo.")];
+  };
+  const first = (p) => /^proposed/i.test(p.title);
+  return lazy("log-" + e.id, cell(el("h3", {}, dot({ pending: "amber", approved: "green" }[e.status] ?? ""), e.name), el("p", { class: "m s" }, ["Preference", { pending: "to decide", approved: "permanent" }[e.status] ?? e.status, [e.bot, e.sub].filter(Boolean).join(", "), e.task].filter(Boolean).join(" · ")), e.description && el("p", { class: "s" }, e.description)),
+    () => el("div", { class: "in" }, [...e.parts].sort((a, b) => first(b) - first(a)).map((p, at) => el("div", at || !first(p) ? {} : { class: "post" }, el("p", { class: "m s" }, p.title), md(p.text))), permanent(), el("div", { class: "bar" }, link(`https://github.com/${S.prefsRepo}/blob/main/logs/${e.id}.md`, "Open on GitHub"))));
+}
 /** One report. Its text is fetched the first time it is opened. */
 function reportRow(r) {
-  const mark = dot(r.seen ? "" : "new"), sub = el("p", { class: "m s" }, [!r.seen && "New", r.agent, name(r.bot), new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · "));
+  const mark = dot(r.seen ? "" : "new"), sub = el("p", { class: "m s" }, [!r.seen && "New", "Report", r.agent, name(r.bot), new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · "));
   return lazy("report-" + r.id, cell(el("h3", {}, mark, r.title), sub), () => {
     const box = el("div", { class: "in" }, el("p", { class: "m s" }, "Loading…"));
     const show = (body) => box.replaceChildren(el("div", { class: "read" }, md(body)), el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => paper(r, body) }, "Print or save PDF"), copy(body, "Copy"), el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete “${r.title}”? It can’t be brought back.`)) return; await api("report-remove", { id: r.id }); await load(); say("Deleted"); }) }, "Delete")), taskPart(r));
@@ -244,15 +260,75 @@ function taskPart(r) {
     el("p", { class: "m s" }, on ? "Duet adds it to your queue." : "Duet isn’t set up to listen yet, so paste the request to any bot that can edit your queue repo."),
     sent.map((a) => el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), a.note.split("The task: ")[1] ?? "", el("span", { class: "m" }, ` ${{ queued: WAIT(), started: "Duet is adding it now", ok: "Added", failed: "Didn’t work", waiting: "Duet needs you" }[a.status]}${a.result ? `: ${a.result}` : ""}`)))));
 }
-/** What each agent reads, grouped by bot. It lives in Settings, because it only changes when an agent is set up. */
-function agentsPart() {
-  const row = (a) => {
-    const by = {}; for (const r of a.reads) (by[r.category] ??= []).push(r);
-    return fold("agent-" + a.name, el("div", { class: "row r-g" }, el("h3", {}, a.name), el("span", { class: "s" }, a.runs || "No schedule stated"), el("span", { class: "m s num" }, `${a.queue} open`)),
-      el("div", { class: "in" }, el("p", {}, a.description), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`), Object.entries(by).map(([c, rs]) => el("div", { class: "cat" }, el("span", { class: "m" }, c), el("ul", {}, rs.map((r) => el("li", {}, r.name.replace(`agents/${a.name}/`, ""), r.words ? el("span", { class: "m s" }, `  ${n(r.words, "word")}`) : null))))), a.missing.length ? el("p", { class: "err" }, `Named but not found: ${a.missing.join(", ")}`) : null));
-  };
-  const groups = S.bots.map((b) => [b, S.agents.filter((a) => a.bot === b.id)]).filter(([, l]) => l.length);
-  return panel("agents", "Agents and memory", "What each agent is, when it runs, and every file, app and repo it reads.", groups.length ? groups.map(([b, l]) => fold("a-" + b.id, el("div", { class: "line" }, el("span", { class: "lab" }, b.name), el("div", { class: "val" }, n(l.length, "agent"))), el("div", { class: "in" }, l.map(row)))) : cell(el("p", { class: "m" }, "Connect your agents repo to see them.")));
+// The workflow map
+const KIND = { start: "clock", from: "link", read: "inn", agent: "bot", step: "bot", ask: "hand", write: "outt", to: "link" };
+/** Everything the map draws: your agents, plus the steps you added. */
+function flowJobs() {
+  const agents = S.agents.map((a) => {
+    const f = a.flow ?? { after: [], reads: [], writes: [], asks: false }, titles = [...a.runs.matchAll(/"([^"]+)"/g)].map((m) => m[1].toLowerCase()), j = S.jobs.find((x) => x.name === a.name), last = j && S.jobRuns.find((r) => r.job === j.id);
+    const r = [...S.routines, ...S.noted].find((x) => x.bot === a.bot && (x.channel === a.name || x.name === a.name || titles.includes(x.name.toLowerCase()))), bad = r?.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
+    const off = j ? !j.on : r && !r.enabled, tone = off ? "" : j ? (last ? RUN[last.status][0] : "") : bad ? "red" : r?.lastRun ? "green" : "";
+    const when = j ? j.schedule : a.runs.replace(/^\s*(routine\s+)?"[^"]+",?\s*/i, "") || r?.schedule || "";
+    return { name: a.name, bot: a.bot, botName: name(a.bot), after: f.after, reads: f.reads, writes: f.writes, asks: f.asks, queue: waiting().filter((i) => i.agent === a.name).length, start: /^on demand/i.test(when) || !when ? { title: "When you ask", sub: "No schedule" } : { title: off ? "Paused" : "On a schedule", sub: when }, tone, ran: last?.at ?? r?.lastRun ?? "", agent: a, sched: r || j };
+  });
+  const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "Only a plan so far" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
+  return [...agents, ...steps];
+}
+function map(group) {
+  const small = innerWidth < 720, p = place(group, small ? { w: 164, h: 54, x: 32, y: 10 } : {}), by = new Map(group.map((j) => [j.name, j])), pad = 3;
+  const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  lines.setAttribute("width", p.width + pad * 2); lines.setAttribute("height", p.height + pad * 2); lines.setAttribute("aria-hidden", "true");
+  for (const e of p.edges) { const l = document.createElementNS("http://www.w3.org/2000/svg", "path"); l.setAttribute("d", e.d); l.setAttribute("class", e.join ? "join" : e.asks ? "asks" : ""); l.setAttribute("transform", `translate(${pad} ${pad})`); lines.append(l); }
+  const tree = el("div", { class: "tree", style: `width:${p.width + pad * 2}px;height:${p.height + pad * 2}px` }, lines, p.nodes.map((n) => {
+    const j = by.get(n.job), tone = n.kind === "agent" || n.kind === "step" ? j.tone : n.kind === "ask" && j.queue ? "amber" : "";
+    return el("button", { type: "button", class: `node k-${n.kind}${n.kind === "step" && !j.step.job ? " plan" : ""}`, style: `left:${n.x + pad}px;top:${n.y + pad}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(n, j) }, icon(KIND[n.kind]), el("span", {}, el("b", {}, n.title.replaceAll("_", "_\u200b")), n.sub && el("span", {}, n.sub)), tone && dot(tone));
+  }));
+  // Shrinking keeps the whole shape in view. Boxes still open in full.
+  if (wf.fit) tree.style.zoom = String(Math.min(1, (Math.min(innerWidth - (small ? 64 : 180), 1280)) / (p.width + pad * 2)));
+  return tree;
+}
+/** A sheet over the page. It closes with its button, Escape or a tap outside. */
+function sheet(title, sub, ...body) {
+  $("sheet")?.remove();
+  const d = el("dialog", { id: "sheet", "aria-label": title, onclose: () => d.remove(), onclick: (e) => e.target === d && d.close() }, el("div", {}, el("div", { class: "top" }, el("div", {}, el("h2", {}, title), sub && el("p", { class: "m s" }, sub)), tap("x", "Close", () => d.close())), body));
+  document.body.append(d); d.showModal(); return d;
+}
+const leave = (to) => { $("sheet")?.close(); go(to); scrollTo(0, 0); };
+/** What is behind one box on the map. */
+function about(x, j) {
+  const jobs = flowJobs(), a = j.agent, others = (k) => jobs.filter((o) => o !== j && o[k].some((r) => r.name === x.title)).map((o) => o.name), also = (label, l) => l.length > 0 && el("p", { class: "s" }, el("span", { class: "m" }, `${label} `), l.join(", "));
+  const next = el("button", { class: "btn", type: "button", onclick: () => stepForm(null, [j.name]) }, "Add a step after this");
+  if (x.kind === "from" || x.kind === "to") { const o = jobs.find((o) => o.name === x.title); return o ? about({ kind: o.step ? "step" : "agent", title: o.name }, o) : sheet(x.title, "Nothing with this name was found."); }
+  if (x.kind === "start") return sheet(x.title, j.name, el("p", {}, j.start.sub), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
+  if (x.kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
+  if (x.kind === "read") return sheet(x.title, `Read by ${j.name}`, x.sub && el("p", {}, x.sub), also("Also read by", others("reads")), also("Written by", others("writes")));
+  if (x.kind === "write") return sheet(x.title, `Result of ${j.name}`, x.sub && el("p", {}, x.sub), x.asks && el("p", { class: "note" }, "Only after your approval"), also("Also written by", others("writes")), also("Read by", others("reads")), el("div", { class: "bar" }, x.title === "Reports tab" && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next));
+  if (j.step) return sheet(j.name, `${j.botName}, step you added`, !j.step.job && el("p", { class: "note" }, "A plan. Nothing runs yet"), el("p", {}, el("span", { class: "m" }, "Uses: "), j.after.join(", ")), el("p", { class: "msg" }, j.step.what),
+    el("div", { class: "bar" }, j.step.job ? el("button", { class: "btn pri", type: "button", onclick: () => { open.add("job-" + j.step.job); leave("schedules"); } }, "Open its job") : makeJob(j.step), el("button", { class: "btn", type: "button", onclick: () => stepForm(j.step) }, "Edit"), next,
+      el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete ${j.name}?${j.step.job ? " Its job and schedule go too." : ""}`)) return; await api("step-remove", { id: j.step.id }); $("sheet")?.close(); await load(); say("Deleted"); }) }, "Delete")));
+  const by = {}; for (const r of a.reads) (by[r.category] ??= []).push(r);
+  sheet(a.name, [j.botName, j.start.sub].join(" · "), el("p", {}, a.description), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`),
+    Object.entries(by).map(([c, rs]) => el("div", { class: "cat" }, el("span", { class: "m" }, c), el("ul", {}, rs.map((r) => el("li", {}, r.name.replace(`agents/${a.name}/`, ""), r.words ? el("span", { class: "m s" }, `  ${n(r.words, "word")}`) : null))))),
+    a.missing.length ? el("p", { class: "err" }, `Named but not found: ${a.missing.join(", ")}`) : null, el("div", { class: "bar" }, next, a.home && link(`https://github.com/${S.repo}/blob/main/${a.home}`, "Edit on GitHub")));
+}
+/** A plan becomes real here. The job is made switched off, so nothing runs until you say when. */
+const makeJob = (s) => el("button", { class: "btn pri", type: "button", onclick: act(async () => { const { id } = await api("step-job", { id: s.id }); await load(); open.add("job-" + id).add("edit-" + id); leave("schedules"); $("job-" + id)?.scrollIntoView(); }, "Job made, switched off. Pick a time, then turn it on.") }, "Make it a job");
+/** Adds or edits a step: what feeds it, who does it, what it should do. */
+function stepForm(s = null, from = []) {
+  const picked = new Set(s?.inputs ?? from), jobs = flowJobs().filter((j) => j.name !== s?.name);
+  const f = el("form", { class: "form", onsubmit: act(async () => {
+    const v = (k) => f.elements[k].value;
+    if (!picked.size) throw Error("Pick at least one agent whose work it uses.");
+    await api("step-save", { id: s?.id, name: v("name"), bot: v("bot"), what: v("what"), inputs: [...picked] });
+    $("sheet")?.close(); wf.bot = ""; await load(); $("joined")?.scrollIntoView({ behavior: "smooth" });
+  }, "Saved to your map") },
+    el("fieldset", {}, el("legend", { class: "s" }, "Whose work does it use?"), jobs.map((j) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: picked.has(j.name), onchange: (e) => (e.target.checked ? picked.add(j.name) : picked.delete(j.name)) }), el("span", {}, j.name, el("span", { class: "m s" }, ` ${j.botName}`))))),
+    field("Name", { name: "name", required: true, maxlength: "80", value: s?.name ?? "", placeholder: "For example: Monday market brief" }),
+    el("label", { class: "s" }, "Which bot does it?", el("select", { name: "bot" }, S.bots.map((b) => el("option", { value: b.id, selected: b.id === (s?.bot ?? "claude") }, b.name + (b.id !== "duet" && b.tested ? "" : " (can’t run jobs yet)"))))),
+    el("label", { class: "s" }, "What should it do with them?", el("textarea", { name: "what", rows: "6", required: true, placeholder: "For example: combine the market outlook and the Luma events into one page I can read on Monday morning" }, s?.what ?? "")),
+    el("p", { class: "m s" }, "Saving only adds it to the map. When it runs as a job, it gets the newest report from each one you picked."),
+    el("div", { class: "bar" }, el("button", { class: "btn pri" }, s ? "Save" : "Add to map")));
+  sheet(s ? `Edit ${s.name}` : "Add a step", "It joins the work of other agents into one new job.", f);
 }
 const V = {
   overview() {
@@ -308,41 +384,37 @@ const V = {
       pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box];
   },
 
-  reports() {
-    const box = el("div");
-    const draw = () => {
-      const hit = S.reports.filter((r) => (!rf.bot || r.bot === rf.bot) && (!rf.agent || r.agent === rf.agent)), days = new Map();
-      for (const r of hit) { const d = day(r.at); days.set(d, [...(days.get(d) ?? []), r]); }
-      box.replaceChildren(...(hit.length ? [] : [el("p", { class: "m" }, "Nothing here.")]), ...[...days].map(([d, l]) => panel("", d, "", l.map(reportRow))));
-    };
-    const pick = (k, label, opts) => { const all = [...new Set(S.reports.map((r) => r[k]))].sort(); if (!all.includes(rf[k])) rf[k] = ""; return el("select", { "aria-label": label, onchange: (e) => { rf[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), all.map((v) => el("option", { value: v, selected: rf[k] === v }, opts(v)))); };
-    if (!S.reports.length) return [head("Reports", "Briefings from your bots’ scheduled runs, to read in full.", refresh()), panel("none", "No reports yet", "", cell(el("p", {}, "A bot’s next briefing shows here once its instructions tell it to save one."), el("p", { class: "m s", style: "margin-top:8px" }, "To add one now, tell any connected bot: “Save that to my Control Center reports.”")))];
-    const picks = el("div", { class: "bar picks" }, pick("agent", "All agents", (v) => v), pick("bot", "All bots", name));
-    draw();
-    return [head("Reports", el("span", { id: "unread" }, unread()), refresh()), picks, box];
+  workflows() {
+    const jobs = flowJobs(), groups = trees(jobs), on = (g) => !wf.bot || g.some((j) => j.bot === wf.bot), joined = groups.filter((g) => g.length > 1 && on(g)), alone = groups.filter((g) => g.length === 1 && on(g));
+    const add = el("button", { class: "btn pri", onclick: () => stepForm() }, "Add a step");
+    if (!jobs.length) return [head("Workflows", "Connect your agents repo in Settings to see how your jobs run.")];
+    const chip = (id, t) => el("button", { class: "chip", "aria-pressed": String(wf.bot === id), onclick: () => { wf.bot = id; go("workflows"); } }, t);
+    const used = S.bots.filter((b) => jobs.some((j) => j.bot === b.id));
+    const box = (id, title, sub, list) => panel(id, title, sub, el("div", { class: "flow", tabindex: "0", role: "group", "aria-label": `${title}: workflow map` }, list.map((g) => map(g))));
+    return [head("Workflows", "Each job from start to finish. Tap a box to see what is behind it.", add),
+      el("div", { class: "bar picks chips" }, chip("", "All"), used.map((b) => chip(b.id, b.name)), el("button", { class: "chip fit", "aria-pressed": String(wf.fit), onclick: () => { wf.fit = !wf.fit; go("workflows"); } }, "Fit to screen")),
+      el("p", { class: "key m s" }, [["start", "Starts it"], ["read", "Reads"], ["agent", "Agent"], ["ask", "Waits for you"], ["write", "Result"]].map(([k, t]) => el("span", {}, el("i", { class: "sq k-" + k }), t))),
+      joined.length > 0 && box("joined", "Linked", "Jobs that pick up where another one stops.", joined),
+      ...used.map((b) => [b, alone.filter(([j]) => j.bot === b.id)]).filter(([, l]) => l.length).map(([b, l]) => box("w-" + b.id, b.name, n(l.length, "separate job"), l)),
+      el("p", { class: "m s" }, "Every agent also reads its own folder in my-agents and your preferences, so those aren’t drawn.")];
   },
 
-  preferences() {
-    if (!S.repo) return [head("Preferences", "Connect your repos in Settings to see what your bots have logged.")];
-    const P = S.prefs, TONE = { pending: "amber", approved: "green", declined: "" }, box = el("div"), who = (e) => [e.bot, e.sub].filter(Boolean).join(", ");
-    const req = (e) => `Make entry ${e.id} permanent. In ${S.prefsRepo}, follow its AGENTS.md: add the entry's proposed preference to the matching file in preferences/, set the entry's status to approved, and commit both to main. Do this yourself; it isn't work for a channel. If it contradicts a preference already there, change nothing and ask me.`;
-    const permanent = (e) => {
-      const ask = S.asks.find((a) => a.note.startsWith(`Make entry ${e.id} permanent`)), idea = e.parts.find((p) => /^proposed/i.test(p.title))?.text ?? "";
-      if (e.status !== "pending" || !idea || /^none\b/i.test(idea)) return null;
-      if (ask && ask.status !== "failed") return el("p", { class: "s" }, dot(ask.status === "ok" ? "green" : "amber"), { queued: WAIT(), started: "Duet is adding it now", ok: "Added. It shows here after the next refresh", waiting: "Duet needs you" }[ask.status], ask.result ? `: ${ask.result}` : ".");
-      return [ask && el("p", { class: "s" }, dot("red"), `Didn’t work: ${ask.result}`), el("div", { class: "bar" }, S.hub.tested ? el("button", { class: "btn pri", onclick: change("instruct", { text: req(e) }, "Sent to Duet") }, "Make permanent") : copy(req(e), "Copy request to make it permanent")), el("p", { class: "m s" }, S.hub.tested ? "Duet adds it to the preferences every bot reads." : "Paste it to any bot that can edit your preferences repo.")];
-    };
+  reports() {
+    const box = el("div"), P = S.prefs, undecided = P.entries.filter((e) => e.status === "pending").length;
+    const all = [...S.reports.map((r) => ({ kind: "report", day: localDay(r.at), at: r.at, bot: name(r.bot), row: () => reportRow(r) })), ...P.entries.map((e) => ({ kind: e.status === "pending" ? "decide" : "pref", day: e.id.slice(0, 10), at: e.id, bot: e.bot, row: () => prefRow(e) }))]
+      .sort((a, b) => b.day.localeCompare(a.day) || (a.kind !== "report") - (b.kind !== "report") || b.at.localeCompare(a.at));
     const draw = () => {
-      const hit = P.entries.filter((e) => (!pf.bot || e.bot === pf.bot) && (!pf.status || e.status === pf.status)).sort((a, b) => (b.status === "pending") - (a.status === "pending"));
-      box.replaceChildren(...(hit.length ? [] : [cell(el("p", { class: "m" }, "Nothing here."))]), ...hit.map((e) => lazy("log-" + e.id, cell(el("h3", {}, dot(TONE[e.status] ?? ""), e.name), el("p", { class: "m s" }, [e.id, who(e), e.task, e.status].filter(Boolean).join(" · ")), el("p", { class: "s" }, e.description)),
-        () => el("div", { class: "in" }, [...e.parts].sort((a, b) => /^proposed/i.test(b.title) - /^proposed/i.test(a.title)).map((p, at) => el("div", at || !/^proposed/i.test(p.title) ? {} : { class: "post" }, el("p", { class: "m s" }, p.title), md(p.text))), permanent(e), el("div", { class: "bar" }, link(`https://github.com/${S.prefsRepo}/blob/main/logs/${e.id}.md`, "Open on GitHub"))))));
+      const hit = all.filter((x) => (!rf.bot || x.bot === rf.bot) && (!rf.kind || x.kind === rf.kind || (rf.kind === "prefs" && x.kind !== "report"))), days = new Map();
+      for (const x of hit) days.set(x.day, [...(days.get(x.day) ?? []), x]);
+      box.replaceChildren(...(hit.length ? [] : [panel("none", "Nothing here yet", "", cell(el("p", {}, "To add one now, tell any connected bot “Save that to my Control Center reports” or “Log that to my preferences.”")))]), ...[...days].map(([d, l]) => panel("", day(d + "T12:00"), "", l.map((x) => x.row()))));
     };
-    const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { pf[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), opts.map((v) => el("option", { value: v, selected: pf[k] === v }, v[0].toUpperCase() + v.slice(1))));
+    const kinds = [["", "Everything"], ["report", "Reports"], ["prefs", "Preferences"], ["decide", "To decide"]], bots = [...new Set(all.map((x) => x.bot).filter(Boolean))].sort();
+    if (!bots.includes(rf.bot)) rf.bot = "";
     draw();
-    const wait = P.entries.filter((e) => e.status === "pending").length;
-    return [head("Preferences", `What your bots have logged. ${wait ? `${wait} still to decide.` : "Nothing left to decide."}`, refresh()),
-      panel("permanent", "Permanent", "What every bot reads.", P.rules.length ? P.rules.map((r) => fold("rule-" + r.name, cell(el("h3", {}, r.title)), el("div", { class: "in" }, md(r.text)))) : cell(el("p", { class: "m" }, "Nothing yet. Entries you make permanent show here."))),
-      panel("log", "Log", "What your bots saved when you asked them to. Ones still to decide come first.", P.entries.length ? [el("div", { class: "cell bar" }, pick("bot", "All bots", [...new Set(P.entries.map((e) => e.bot).filter(Boolean))].sort()), pick("status", "Any status", ["pending", "approved", "declined"])), box] : cell(el("p", { class: "m" }, "Nothing logged yet. Tell any bot to log something to your preferences.")))];
+    return [head("Reports and preferences", el("span", { id: "unread" }, unread()), refresh()),
+      el("div", { class: "bar picks chips" }, kinds.map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(rf.kind === k), onclick: () => { rf.kind = k; go("reports"); } }, k === "decide" && undecided ? `${t} (${undecided})` : t)),
+        el("select", { "aria-label": "Bot", onchange: (e) => { rf.bot = e.target.value; draw(); } }, el("option", { value: "" }, "All bots"), bots.map((b) => el("option", { value: b, selected: rf.bot === b }, b)))), box,
+      S.prefsRepo && panel("permanent", "What every bot follows", "Preferences you’ve made permanent.", P.rules.length ? P.rules.map((r) => fold("rule-" + r.name, cell(el("h3", {}, r.title)), el("div", { class: "in" }, md(r.text)))) : cell(el("p", { class: "m" }, "Nothing yet. Entries you make permanent show here.")))];
   },
 
   settings() {
@@ -411,7 +483,6 @@ const V = {
         S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), refresh())],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
-      agentsPart(),
       box("connector", "Connector", "One address for every bot. They use it to collect work and report back.",
         line("Address", mcp, copy(mcp, "Copy address")), line("Sign-in", "Your Control Center password, or a key for bots that need one"), line("Last used", S.bridged ? when(S.bridged) : "Never", link("https://claude.ai/customize/connectors", "Open in Claude"))),
       box("alerts", "Notifications", "", phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "line flip" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
@@ -440,12 +511,15 @@ function phonePart() {
 
 // Shell
 function go(to) {
-  // Agents and memory had its own page before it moved into Settings.
-  if (to === "agents") to = "settings";
+  // Older addresses, from before these pages were renamed or joined.
+  to = { agents: "workflows", preferences: "reports" }[to] ?? to;
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;
+  // A map keeps its place when the page redraws itself.
+  const was = new Map([...document.querySelectorAll(".flow")].map((e) => [e.parentElement.id, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
+  document.querySelectorAll(".flow").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
   // While something is running, keep the page fresh, but never while you are typing.

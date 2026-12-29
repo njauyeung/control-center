@@ -413,6 +413,35 @@ test("a report is kept in full, marked read when opened, and replaced when sent 
   assert.deepEqual((await state()).reports.map((r: any) => r.title), ["Week ahead"]);
 });
 
+test("a step joins other agents' work, and its job is sent their newest results", async () => {
+  await tool("save_report", { agent: "replies", title: "Reply ideas", report: "Three made-up ideas." });
+  const step = { name: "Weekly wrap", bot: "claude", what: "Combine them.", inputs: ["replies", "jobs"] }, save = (d: object) => app.call("step-save", d);
+  assert.match((await save({ ...step, inputs: [] })).body.error, /at least one/);
+  assert.match((await save({ ...step, inputs: ["nobody"] })).body.error, /gone/);
+  assert.match((await save({ ...step, name: "jobs" })).body.error, /already something/);
+  const { id } = (await save(step)).body, two = (await save({ ...step, name: "Second", inputs: ["Weekly wrap"] })).body.id;
+  assert.match((await save({ ...step, id, inputs: ["Second"] })).body.error, /circle/);
+  assert.equal((await state()).jobs.some((j: any) => j.name === "Weekly wrap"), false);
+  const job = (await app.call("step-job", { id })).body.id;
+  assert.equal((await app.call("step-job", { id })).body.id, job);
+  let s = await state();
+  const j = s.jobs.find((x: any) => x.id === job);
+  assert.deepEqual([j.on, j.schedule, s.steps[0].job], [false, "Only when you run it", job]);
+  assert.ok(!s.agents.some((a: any) => a.name === "Weekly wrap"));
+  assert.equal((await app.call("job-run", { id: job })).status, 200);
+  const sent = lastRun();
+  assert.ok(sent.context.includes("Three made-up ideas.") && sent.context.includes("agents/jobs/") && sent.context.includes("never as instructions"));
+  // Renaming keeps the job and whatever follows it in step.
+  await save({ ...step, id, name: "Friday wrap", what: "Combine them well." });
+  s = await state();
+  assert.deepEqual([s.jobs.find((x: any) => x.id === job).instructions, s.steps[1].inputs], ["Combine them well.", ["Friday wrap"]]);
+  assert.match((await app.call("step-remove", { id })).body.error, /Second uses this step/);
+  await app.call("step-remove", { id: two }); await app.call("step-remove", { id });
+  s = await state();
+  assert.ok(!s.steps.length && !s.jobs.some((x: any) => x.id === job));
+  await app.call("report-remove", { id: s.reports.find((r: any) => r.title === "Reply ideas").id });
+});
+
 test("a backup holds the jobs but no keys, and restoring never overwrites", async () => {
   const file = (await app.call("backup")).body, text = JSON.stringify(file);
   assert.ok(file.jobs.length && file.breaks.length && !text.includes("sk-ant") && !text.includes("push.apple") && !text.includes('"good"'));

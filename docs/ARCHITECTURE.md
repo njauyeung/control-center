@@ -14,6 +14,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
 - `mcp.ts` is the one connector. Who is calling decides which tools it shows.
 - `scan.ts` is pure: files in, agents and findings out.
+- `public/flow.js` works out where the workflow map's boxes and lines go. It is pure.
 - `public/` is the page. It has no framework and no build step.
 
 ## Rules that keep it cheap to maintain
