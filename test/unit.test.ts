@@ -32,6 +32,13 @@ test("instructions.md alone is enough for a new agent", () => {
   assert.deepEqual([one("bot: Muse"), one("bot: duet\nstatus: live (not Grok Bot)"), one("status: live")], [["muse", ""], ["duet", ""], ["duet", ""]]);
 });
 
+test("a closed posting becomes a warning, next to any other", () => {
+  const check = (notes: string, more = {}) => readQueues(new Map([["queues/jobs/1.json", JSON.stringify({ title: "Role", details: { notes }, ...more })]])).items[0].check;
+  assert.equal(check("From the sweep. Posting closed or unavailable; waiting."), "Posting may be closed");
+  assert.equal(check("Posting closed.", { check: "no folder" }), "Posting may be closed · no folder");
+  assert.equal(check("Check the posting is still open."), "");
+});
+
 test("flags a schedule that exists only on paper", () => {
   const titles = (r: Routine[]) => findings(s, r, "").map((f) => f.title);
   const paper = "The schedule for jobs isn't confirmed";

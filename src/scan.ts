@@ -100,6 +100,8 @@ function about(d: Record<string, unknown>): About {
   };
 }
 
+/** A job's notes aren't shown, so the one thing in them that changes your answer becomes a warning. */
+const CLOSED = /\bposting (?:is |was |has )?(?:been )?(?:closed|unavailable|expired|removed|taken down)\b/i;
 function items(folder: string, agent: string, files: Map<string, string>): Item[] {
   return [...files].filter(([p]) => p.startsWith(`${folder}/`) && p.endsWith(".json")).flatMap(([p, raw]) => {
     let d: Record<string, unknown>;
@@ -108,7 +110,7 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
     const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
     const file = p.split("/").pop()!.replace(/\.json$/, "");
     return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: s("blocked") || s("check"), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
+      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
   });
 }
 
