@@ -164,11 +164,12 @@ test("the map gives every job a card of one size, links them and survives a circ
 test("work between bots is read apart from what waits for the owner", () => {
   const task = (d: object) => JSON.stringify({ from: "events", sent_by: "grok-bot", title: "Draft it", action: "Draft one.", status: "open", added: "2026-01-02", ...d });
   const q = readQueues(new Map([
-    ["queues/jobs/1.json", JSON.stringify({ id: "1", title: "Yours" })],
+    ["queues/jobs/1.json", JSON.stringify({ id: "1", title: "Yours", expires: "2026-02-01" })],
     ["bot-queues/README.md", "x"], ["bot-queues/emails/a.json", task({})], ["bot-queues/emails/b.json", task({ status: "started", started: "2026-01-03T09:00-05:00", started_by: "duet" })], ["bot-queues/emails/bad.json", "{"],
     ["history/log.csv", 'closed,agent,outcome,edited,title,person,company,sent_by,added,file\n2026-01-02,jobs,approved,no,"Analyst, ""Acme""\nToronto",,,duet,2026-01-01,jobs/2026-01/1.json\n'],
     ["bot-history/log.csv", "closed,from,to,outcome,title,sent_by,done_by,result,added,file\n2026-01-02,events,emails,done,Draft,grok-bot,duet,Drafted,2026-01-01,emails/2026-01/a.json\n"],
   ]));
+  assert.deepEqual([q.items[0].expires, q.tasks![0].expires], ["2026-02-01", ""]);
   assert.deepEqual([q.folders, q.items.map((i) => i.title), q.tasks!.map((t) => [t.to, t.id, t.startedBy])], [["jobs"], ["Yours"], [["emails", "a", ""], ["emails", "b", "duet"]]]);
   assert.deepEqual([q.decided![0].title, q.decided![0].from, q.decided![0].sentBy, q.decided![0].to], ['Analyst, "Acme"\nToronto', "jobs", "duet", ""]);
   assert.deepEqual([q.done![0].to, q.done![0].by, q.done![0].result, q.done![0].file], ["emails", "duet", "Drafted", "bot-history/emails/2026-01/a.json"]);

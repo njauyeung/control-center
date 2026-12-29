@@ -45,7 +45,7 @@ Each agent is a folder with `agents/<name>/instructions.md`. These parts are opt
 
 Tasks can live in a repo of their own, so bots can update tasks without being able to edit agents. Name it `my-queue` next to your agents repo, or choose another in Settings. It has one folder per agent, `queues/<agent>/*.json`, with the same item fields as above. An agent with a folder there is read only from there.
 
-The same repo can hold a second queue, for work one bot leaves for another: `bot-queues/<receiving agent>/*.json`, with `from`, `sent_by`, `title`, `action`, `status` (`open` or `started`), `started`, `started_by`, `added`, `link` and `notes`. It never waits for you. Finished work is read from `history/log.csv` (what you decided) and `bot-history/log.csv` (what bots did for each other). An agent is shown as able to pick work up when its instructions mention `bot-queues/`.
+The same repo can hold a second queue, for work one bot leaves for another: `bot-queues/<receiving agent>/*.json`, with `from`, `sent_by`, `title`, `action`, `status` (`open` or `started`), `started`, `started_by`, `added`, `link` and `notes`. It never waits for you. An item in either queue can have an `expires` date (YYYY-MM-DD), which is shown on it; the queue repo clears it, not this app. Finished work is read from `history/log.csv` (what you decided) and `bot-history/log.csv` (what bots did for each other). An agent is shown as able to pick work up when its instructions mention `bot-queues/`.
 
 Your GitHub token needs read access to both repos.
 

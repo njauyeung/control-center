@@ -11,7 +11,7 @@ export type Agent = {
 /** One job from start to finish, for the workflow map. `asks` means the owner has to say yes first. */
 export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
 export type Item = {
-  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
+  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; expires?: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
 };
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
@@ -149,6 +149,7 @@ function about(d: Record<string, unknown>): About {
 
 /** A job's notes aren't shown, so the one thing in them that changes your answer becomes a warning. */
 const CLOSED = /\bposting (?:is |was |has )?(?:been )?(?:closed|unavailable|expired|removed|taken down)\b/i;
+const date = (s: string) => (/^\d{4}-\d\d-\d\d$/.test(s) ? s : "");
 function items(folder: string, agent: string, files: Map<string, string>): Item[] {
   return [...files].filter(([p]) => p.startsWith(`${folder}/`) && p.endsWith(".json")).flatMap(([p, raw]) => {
     let d: Record<string, unknown>;
@@ -157,7 +158,7 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
     const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
     const file = p.split("/").pop()!.replace(/\.json$/, "");
     return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
+      action: s("action"), added: s("added"), expires: date(s("expires")), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
   });
 }
 
@@ -189,7 +190,7 @@ function urgentFirst(queue: Item[]): Item[] {
 /** A repo that holds only open items, in one folder per agent: queues/<agent>/*.json. A folder can be empty. */
 export type Queues = { folders: string[]; items: Item[]; tasks?: Task[]; decided?: Closed[]; done?: Closed[] };
 /** Work one agent leaves for another, in bot-queues/<receiving agent>/. It never waits for the owner. */
-export type Task = { id: string; from: string; to: string; sentBy: string; title: string; action: string; notes: string; link: string; added: string; started: string; startedBy: string };
+export type Task = { id: string; from: string; to: string; sentBy: string; title: string; action: string; notes: string; link: string; added: string; expires: string; started: string; startedBy: string };
 /** One finished line, from either log. `to` and `by` are only there for work between bots. */
 export type Closed = { day: string; title: string; outcome: string; from: string; sentBy: string; to: string; by: string; result: string; file: string };
 export function readQueues(files: Map<string, string>): Queues {
@@ -203,7 +204,7 @@ function tasks(files: Map<string, string>): Task[] {
     try { d = id && JSON.parse(raw); } catch { return []; }
     if (!d || typeof d !== "object" || Array.isArray(d)) return [];
     const s = (k: string) => str(d[k]), on = s("status") === "started";
-    return [{ id, to, from: s("from"), sentBy: s("sent_by"), title: s("title") || id, action: s("action"), notes: s("notes"), link: s("link"), added: s("added"), started: on ? s("started") : "", startedBy: on ? s("started_by") : "" }];
+    return [{ id, to, from: s("from"), sentBy: s("sent_by"), title: s("title") || id, action: s("action"), notes: s("notes"), link: s("link"), added: s("added"), expires: date(s("expires")), started: on ? s("started") : "", startedBy: on ? s("started_by") : "" }];
   }).sort((a, b) => a.added.localeCompare(b.added) || a.id.localeCompare(b.id));
 }
 /** The newest lines of a queue's log.csv, newest first as GitHub writes them. */

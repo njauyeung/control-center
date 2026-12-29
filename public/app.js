@@ -105,6 +105,8 @@ function postText(p, url, key) {
   box.append(el("button", { class: "more", type: "button", onclick: (e) => { open.add(key); e.currentTarget.remove(); set(p.text); } }, "more"));
   return box;
 }
+/** The last day something stays open. GitHub clears it the next morning. */
+const expiry = (d) => { const left = Math.round((new Date(d + "T00:00") - new Date().setHours(0, 0, 0, 0)) / 864e5); return left < 0 ? "Expired, clearing tonight" : left === 0 ? "Expires today" : left === 1 ? "Expires tomorrow" : `Expires ${new Date(d + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" })}`; };
 /** One queue item, ready to answer without opening anything else. */
 function card(i) {
   const a = i.about ?? { recent: [], facts: [] }, p = a.post, w = i.words, key = `${i.agent}/${i.id}`, kept = edits.get(key) ?? {}, x = i.agent === "x-comments", reel = i.agent === "style-board", job = i.agent === "jobs", box = w.how !== "check" && i.draft;
@@ -135,7 +137,7 @@ function card(i) {
   if (text) { tally(); text.addEventListener("input", tally); }
   const quick = [tap("check", { jobs: "Apply for me" }[i.agent] ?? "Approve", send("approve", `Sent to ${whose(i)}`), "yes"), w.manual && tap("pencil", "I applied myself", send("manual", `Sent to ${whose(i)}`))];
   return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), out(a.url, a.role || i.title)) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Deleted")) : bin])),
-    told, i.check && !reel && el("p", { class: "note" }, i.check),
+    i.expires && el("p", { class: "m s" }, expiry(i.expires)), told, i.check && !reel && el("p", { class: "note" }, i.check),
     p && [postText(p, a.url, "more-" + key), el("div", { class: "stats m s" }, x ? [st.replies != null && el("span", {}, icon("reply"), st.replies.toLocaleString()), st.likes != null && el("span", {}, icon("heart"), st.likes.toLocaleString())] : [st.reactions != null && el("span", {}, n(st.reactions, "reaction")), st.comments != null && el("span", {}, n(st.comments, "comment"))])],
     job && [about && el("p", {}, about), el("dl", { class: "facts s" }, facts.map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
       web(a.folder) && el("div", { class: "bar" }, link(a.folder, "Documents"))],
@@ -368,7 +370,7 @@ function botToBot() {
   const doer = (t) => t.startedBy || agent(t.to)?.bot, pick = botPick(S.tasks.flatMap((t) => [t.sentBy, doer(t)])), list = S.tasks.filter((t) => !q.bot || t.sentBy === q.bot || doer(t) === q.bot);
   const row = (t) => {
     const days = Math.floor((Date.now() - Date.parse(t.started || t.added)) / 864e5), a = agent(t.to), slow = t.started ? days >= 1 : days >= 3;
-    return fold(`t-${t.to}/${t.id}`, cell(el("h3", {}, dot(slow ? "amber" : t.started ? "green" : ""), t.title), route(t.from, t.sentBy, t.to, t.startedBy), el("p", { class: "m s" }, t.started ? `Started ${when(t.started)}` : `Added ${day(t.added + "T12:00").replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}`)),
+    return fold(`t-${t.to}/${t.id}`, cell(el("h3", {}, dot(slow ? "amber" : t.started ? "green" : ""), t.title), route(t.from, t.sentBy, t.to, t.startedBy), el("p", { class: "m s" }, t.started ? `Started ${when(t.started)}` : `Added ${day(t.added + "T12:00").replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}${t.expires ? ` · ${expiry(t.expires)}` : ""}`)),
       el("div", { class: "in" }, el("p", {}, t.action), t.notes && md(t.notes), !t.started && a && !a.picks && el("p", { class: "note" }, `${t.to} isn’t set up to pick up work from other bots yet. Its instructions need a “Bot queue” section.`), web(t.link) && el("div", { class: "bar" }, link(t.link, "Open link"))));
   };
   const on = list.filter((t) => t.started), idle = list.filter((t) => !t.started);
@@ -376,7 +378,7 @@ function botToBot() {
 }
 /** Both logs together: what you decided, and what bots did for each other. */
 function finished() {
-  const pick = botPick([...S.decided, ...S.done].flatMap((r) => [r.sentBy, r.by])), TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "couldn't do": "red" };
+  const pick = botPick([...S.decided, ...S.done].flatMap((r) => [r.sentBy, r.by])), TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "not actioned": "", "couldn't do": "red" };
   const row = (r) => cell(el("h3", {}, dot(TONE[r.outcome] ?? "amber"), S.queueRepo ? out(`https://github.com/${S.queueRepo}/blob/main/${r.file}`, r.title) : r.title),
     r.to ? route(r.from, r.sentBy, r.to, r.by) : el("p", { class: "s" }, r.from, r.sentBy && el("span", { class: "m" }, ` ${name(r.sentBy)}`)), r.result && el("p", { class: "s" }, r.result), el("p", { class: "m s" }, `${r.outcome[0]?.toUpperCase() ?? ""}${r.outcome.slice(1)} · ${day(r.day + "T12:00")}`));
   const box = (id, title, sub, none, all) => { const l = all.filter((r) => !q.bot || r.sentBy === q.bot || r.by === q.bot); return panel(id, title, l.length ? sub : none, l.slice(0, 8).map(row), l.length > 8 && lazy(id + "-more", cell(el("h3", { class: "m" }, `Show ${l.length - 8} more`)), () => el("div", {}, l.slice(8).map(row)))); };
