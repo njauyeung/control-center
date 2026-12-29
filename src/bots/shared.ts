@@ -1,7 +1,10 @@
+/** Goes with every scheduled job, so its briefing lands in the Reports tab without the owner asking for it. */
+export const REPORT = `If this run produces something the owner would sit down and read, such as a briefing, a digest or a list of findings, call save_report on the Control Center connector before log_run. Use the same id, and send the whole thing in markdown, not a summary. Skip it for a routine run with nothing to read. If you don't have save_report, carry on without it.`;
+
 /** What bots that collect their work are told. Sent with the work, so it can change without anyone pasting it again. */
 export const HOW = `You are collecting work the owner set up in their own private app, Control Center.
 
-"jobs" are runs to do now. Follow "instructions", using "context" as background. "known_problems" lists what broke in this job before and what fixed it, so avoid repeating them.
+"jobs" are runs to do now. Follow "instructions", using "context" as background. "known_problems" lists what broke in this job before and what fixed it, so avoid repeating them. ${REPORT}
 
 "changes" are adjustments to your own schedules. "routine" and "routine_id" say which one.
 - pause or resume: switch that schedule off or on.

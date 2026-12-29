@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } from "@modelcontextprotocol/client";
 import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
+import { REPORT } from "../src/bots/shared.ts";
 import { connect, PASSWORD, start } from "./local.ts";
 
 let app: Awaited<ReturnType<typeof start>>, bot: Client, claudeKey = "", queueUp = true, reads = 0;
@@ -97,7 +98,7 @@ test("Claude connects, and must reach every model before use", async () => {
   claudeKey = key;
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
-  assert.equal((await bot.listTools()).tools.length, 8);
+  assert.equal((await bot.listTools()).tools.length, 9);
   await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
   assert.equal((await app.call("runner", { url: "https://api.anthropic.com/v1/claude_code/routines/trig_o/fire", key: "sk-ant-oat01-one" })).status, 200);
   const test = async (summary: string) => { await app.call("runner-test", {}); await tool("log_run", { agent: lastRun().run_id, status: "ok", summary }); return (await state()).bots[0].tested; };
@@ -129,7 +130,7 @@ test("each run names its model, and past problems go with it", async () => {
   await app.call("job-save", { id, model: "sonnet", context: "Focus on banks." });
   await app.call("job-run", { id });
   let r = lastRun();
-  assert.deepEqual([r.key, r.model, r.job, r.instructions, r.context, r.known_problems], ["Bearer sk-ant-oat01-one", "sonnet", "Dashboard", "Build it.", "Focus on banks.", []]);
+  assert.deepEqual([r.key, r.model, r.job, r.instructions, r.context, r.known_problems], ["Bearer sk-ant-oat01-one", "sonnet", "Dashboard", `Build it.\n\n${REPORT}`, "Focus on banks.", []]);
   await tool("log_run", { agent: r.run_id, status: "failed", summary: "No prices\nRan on: Haiku 5.5" });
   const s = await state();
   assert.deepEqual([s.jobRuns[0].status, s.jobRuns[0].ran_on, s.jobRuns[0].watch, s.breaks[0].agent, s.breaks[0].what], ["failed", "Haiku 5.5", "https://claude.ai/code/session_1", "Dashboard", "No prices"]);
@@ -393,13 +394,33 @@ test("each Grok bot reports its own list without erasing the others", async () =
   assert.deepEqual(names.sort(), ["Events: Luma scan", "LinkedIn: Comments"]);
 });
 
+test("a report is kept in full, marked read when opened, and replaced when sent again that day", async () => {
+  const send = (agent: string, title: string, report: string) => tool("save_report", { agent, title, report });
+  assert.match(await send("replies", "Morning brief", "# First\n\n- One"), /^Saved/);
+  assert.match(await send("replies", "Morning brief", "# Second\n\n- Two"), /^Saved/);
+  assert.match(await send("outlook", "Week ahead", "Rates."), /^Saved/);
+  assert.match(await send("replies", " ", "Text"), /^Not saved/);
+  assert.match(await send("replies", "Too long", "x".repeat(100_001)), /^Not saved.*Shorten/);
+  let list = (await state()).reports;
+  // The agents repo says replies runs on Grok Bot, even though Claude's sign-in sent it.
+  assert.deepEqual(list.map((r: any) => [r.title, r.agent, r.bot, r.seen]).sort(), [["Morning brief", "replies", "grok-bot", 0], ["Week ahead", "outlook", "claude", 0]]);
+  assert.ok(!JSON.stringify(list).includes("Second"));
+  const id = list.find((r: any) => r.agent === "replies").id;
+  assert.deepEqual((await app.call(`report?id=${id}`)).body, { body: "# Second\n\n- Two" });
+  assert.equal((await state()).reports.find((r: any) => r.id === id).seen, 1);
+  assert.equal((await app.call("report?id=none")).status, 404);
+  await app.call("report-remove", { id });
+  assert.deepEqual((await state()).reports.map((r: any) => r.title), ["Week ahead"]);
+});
+
 test("a backup holds the jobs but no keys, and restoring never overwrites", async () => {
   const file = (await app.call("backup")).body, text = JSON.stringify(file);
   assert.ok(file.jobs.length && file.breaks.length && !text.includes("sk-ant") && !text.includes("push.apple") && !text.includes('"good"'));
-  assert.deepEqual((await app.call("restore", file)).body, { jobs: 0, breaks: 0 });
+  assert.deepEqual((await app.call("restore", file)).body, { jobs: 0, breaks: 0, reports: 0 });
   const id = (await state()).jobs.find((j: any) => j.name === "Morning dashboard").id;
   await app.call("job-remove", { id });
-  assert.deepEqual((await app.call("restore", file)).body, { jobs: 1, breaks: 0 });
+  await app.call("report-remove", { id: (await state()).reports[0].id });
+  assert.deepEqual((await app.call("restore", file)).body, { jobs: 1, breaks: 0, reports: 1 });
   const j = (await state()).jobs.find((j: any) => j.name === "Morning dashboard");
   assert.deepEqual([j.on, j.model, j.context, j.schedule], [false, "sonnet", "Focus on banks.", "Tue-Sat 6:47 AM Toronto"]);
   assert.equal((await app.call("restore", { hello: 1 })).status, 400);

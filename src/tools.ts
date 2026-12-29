@@ -12,7 +12,7 @@ type Context = { server: McpServer; center: DurableObjectStub<Center>; bot: stri
 const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }] });
 const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-export type ToolName = "wait_for_work" | "get_work" | "save_job" | "log_run" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
@@ -46,6 +46,15 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
     description: "Record that a run finished. This is the last step of every job Control Center starts. Use ok when the work is done, failed when it isn't, and waiting when the owner has to approve something. Keep the summary short and plain, with no secrets or contact details.",
     inputSchema: z.object({ agent: z.string().describe("The run_id or item id if this work came from Control Center, otherwise the agent's name"), status: z.enum(["ok", "failed", "waiting"]), summary: z.string().default("") }),
   }, async (a) => text(await center.logRun(a.agent, a.status, a.summary))),
+
+  save_report: ({ server, center, bot }) => server.registerTool("save_report", {
+    title: "Save a report", annotations: write,
+    description: "Put a briefing, digest or list of findings in the owner's Reports tab, to read in full later. Use it when a run produced something worth reading, not for routine runs that only need a line in log_run. Sending the same title again on the same day replaces the earlier one. Call it before log_run. No keys, passwords or contact details.",
+    inputSchema: z.object({
+      agent: z.string().describe("The run_id if this work came from Control Center, otherwise the agent's name"), title: z.string().describe("Short and specific, for example: Market outlook, week of January 4"),
+      report: z.string().describe("The whole report in markdown, not a summary. Headings, lists, links, bold and tables show properly."),
+    }),
+  }, async (a) => text(await center.saveReport(bot, a.agent, a.title, a.report))),
 
   report_problem: ({ server, center }) => server.registerTool("report_problem", {
     title: "Report a problem", annotations: write,

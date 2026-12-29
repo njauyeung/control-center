@@ -2,7 +2,9 @@ const $ = (id) => document.getElementById(id), $main = $("main"), $nav = documen
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { agent: "", rag: "", from: "" }, pf = { bot: "", status: "" };
+const q = { agent: "", rag: "", from: "" }, pf = { bot: "", status: "" }, rf = { bot: "", agent: "" };
+/** Reports already opened, so redrawing the page doesn't fetch them again. */
+const bodies = new Map();
 
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -142,16 +144,28 @@ function card(i) {
       el("div", { class: "foot" + (w.how === "send" ? "" : " end") }, count, w.how === "send" && tap("send", "Approve and send", send("approve", "Sent to Duet")))));
 }
 const whose = (i) => name(i.bot);
-/** Just enough markdown for a log entry: paragraphs, bullets and small headings. */
+/** Just enough markdown for logs and reports: paragraphs, lists, headings, links and tables. Only ever makes text, never raw HTML. */
 function md(text) {
-  const inline = (t) => t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((x) => (x.startsWith("**") ? el("strong", {}, x.slice(2, -2)) : x.startsWith("`") ? x.slice(1, -1) : x)), out = [];
-  for (const line of text.split("\n")) {
-    const li = line.match(/^(\s*)[-*] +(.*)/), h = line.match(/^#+ +(.*)/);
-    if (li) { if (out.at(-1)?.tagName !== "UL") out.push(el("ul", { class: "dots" })); out.at(-1).append(el("li", li[1] ? { style: "margin-left:18px" } : {}, inline(li[2]))); }
-    else if (h) out.push(el("p", { class: "s", style: "font-weight:600;margin-top:12px" }, h[1]));
-    else if (line.trim()) out.push(el("p", {}, inline(line)));
+  const inline = (t) => t.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>)\]]*[^\s<>)\].,;:!?])/).map((x) => {
+    const a = x.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+    return x.startsWith("**") && x.length > 4 ? el("strong", {}, inline(x.slice(2, -2))) : /^`[^`]+`$/.test(x) ? x.slice(1, -1) : a ? out(a[2], a[1]) : /^https?:\/\/\S+$/.test(x) ? out(x, x) : x;
+  }), all = [], lines = text.split("\n"), cells = (l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], li = line.match(/^(\s*)(?:[-*+]|(\d+)[.)]) +(.*)/), h = line.match(/^(#+) +(.*)/);
+    if (/^\s*\|/.test(line) && /^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] ?? "")) {
+      const top = cells(line), rows = [];
+      for (i += 2; /^\s*\|/.test(lines[i] ?? ""); i++) rows.push(cells(lines[i]));
+      i--;
+      all.push(el("div", { class: "grid" }, el("table", {}, el("thead", {}, el("tr", {}, top.map((c) => el("th", { scope: "col" }, inline(c))))), el("tbody", {}, rows.map((r) => el("tr", {}, top.map((_, k) => el("td", {}, inline(r[k] ?? "")))))))));
+    } else if (li) {
+      const kind = li[2] ? "nums" : "dots", deep = li[1].length > 1;
+      if (all.at(-1)?.tagName !== "UL" || (!deep && !all.at(-1).classList.contains(kind))) all.push(el("ul", { class: kind }));
+      all.at(-1).append(el("li", { ...(deep && { style: "margin-left:18px" }), ...(li[2] && { "data-n": li[2] + "." }) }, inline(li[3])));
+    } else if (h) all.push(el("p", { class: h[1].length < 3 ? "h" : "h s" }, inline(h[2])));
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) all.push(el("hr"));
+    else if (line.trim()) all.push(el("p", {}, inline(line.replace(/^\s*> ?/, ""))));
   }
-  return out;
+  return all;
 }
 /** Buttons for a schedule the bot keeps itself. The bot makes the change and reports back. */
 function control(r) {
@@ -195,6 +209,50 @@ function trouble() {
           t.recorded && el("button", { class: "btn", onclick: change("fix", { id: Number(t.key), fix: "Marked fixed by you" }, "Closed") }, "Already fixed"))]);
     });
   }));
+}
+const day = (t) => { const d = new Date(t), ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
+/** Prints one report on its own. Phones and computers can both save that as a PDF. */
+function paper(r, body) {
+  $("paper")?.remove();
+  document.body.append(el("div", { id: "paper" }, el("h1", {}, r.title), el("p", { class: "m s" }, [r.agent, name(r.bot), when(r.at)].join(" · ")), el("div", { class: "read" }, md(body))));
+  const was = document.title; document.title = r.title;
+  addEventListener("afterprint", () => { document.title = was; $("paper")?.remove(); }, { once: true });
+  print();
+}
+const unread = () => { const c = S.reports.filter((r) => !r.seen).length; return c ? `${c} you haven’t opened.` : "You’ve opened them all."; };
+/** One report. Its text is fetched the first time it is opened. */
+function reportRow(r) {
+  const mark = dot(r.seen ? "" : "new"), sub = el("p", { class: "m s" }, [!r.seen && "New", r.agent, name(r.bot), new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · "));
+  return lazy("report-" + r.id, cell(el("h3", {}, mark, r.title), sub), () => {
+    const box = el("div", { class: "in" }, el("p", { class: "m s" }, "Loading…"));
+    const show = (body) => box.replaceChildren(el("div", { class: "read" }, md(body)), el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => paper(r, body) }, "Print or save PDF"), copy(body, "Copy"), el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete “${r.title}”? It can’t be brought back.`)) return; await api("report-remove", { id: r.id }); await load(); say("Deleted"); }) }, "Delete")), taskPart(r));
+    const get = async () => {
+      try { const { body } = await api("report?id=" + encodeURIComponent(r.id)); bodies.set(r.id + r.at, body); r.seen = 1; mark.className = "dot "; $("unread")?.replaceChildren(unread()); sub.textContent = sub.textContent.replace(/^New · /, ""); show(body); }
+      catch (e) { if (!e.gate) box.replaceChildren(el("p", { class: "err" }, e.message), el("button", { class: "btn", type: "button", onclick: get }, "Try again")); }
+    };
+    if (bodies.has(r.id + r.at)) show(bodies.get(r.id + r.at)); else get();
+    return box;
+  });
+}
+/** Turns something in a report into a queue item. This app never edits the queue repo, so Duet adds it. */
+function taskPart(r) {
+  const start = `Add one task to my queue, from the report “${r.title}” (${r.agent}, ${r.id}).`, sent = S.asks.filter((a) => a.note.startsWith(start)), key = "task/" + r.id, on = S.hub.tested;
+  const ask = (t) => `${start} In ${S.queueRepo || S.repo}, follow its AGENTS.md, add it for the agent it fits best, and commit to main. Do this yourself, and only add the task; don't start it. The task: ${t}`;
+  const note = el("textarea", { rows: "2", "aria-label": "What needs doing?", placeholder: "What needs doing?" }); note.value = edits.get(key)?.text ?? ""; note.addEventListener("input", () => edits.set(key, { text: note.value }));
+  const text = () => { const t = note.value.trim(); if (!t) throw Error("Write what needs doing."); return ask(t); };
+  return fold("task-" + r.id, el("h3", { class: "m" }, "Make a task from this"), el("div", { class: "in" }, note, el("div", { class: "bar" }, on ? el("button", { class: "btn pri", type: "button", onclick: act(async () => { await api("instruct", { text: text() }); edits.delete(key); await load(); }, "Sent to Duet") }, "Add to queue") : el("button", { class: "btn", type: "button", onclick: act(() => navigator.clipboard.writeText(text()), "Copied") }, "Copy request")),
+    el("p", { class: "m s" }, on ? "Duet adds it to your queue." : "Duet isn’t set up to listen yet, so paste the request to any bot that can edit your queue repo."),
+    sent.map((a) => el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), a.note.split("The task: ")[1] ?? "", el("span", { class: "m" }, ` ${{ queued: WAIT(), started: "Duet is adding it now", ok: "Added", failed: "Didn’t work", waiting: "Duet needs you" }[a.status]}${a.result ? `: ${a.result}` : ""}`)))));
+}
+/** What each agent reads, grouped by bot. It lives in Settings, because it only changes when an agent is set up. */
+function agentsPart() {
+  const row = (a) => {
+    const by = {}; for (const r of a.reads) (by[r.category] ??= []).push(r);
+    return fold("agent-" + a.name, el("div", { class: "row r-g" }, el("h3", {}, a.name), el("span", { class: "s" }, a.runs || "No schedule stated"), el("span", { class: "m s num" }, `${a.queue} open`)),
+      el("div", { class: "in" }, el("p", {}, a.description), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`), Object.entries(by).map(([c, rs]) => el("div", { class: "cat" }, el("span", { class: "m" }, c), el("ul", {}, rs.map((r) => el("li", {}, r.name.replace(`agents/${a.name}/`, ""), r.words ? el("span", { class: "m s" }, `  ${n(r.words, "word")}`) : null))))), a.missing.length ? el("p", { class: "err" }, `Named but not found: ${a.missing.join(", ")}`) : null));
+  };
+  const groups = S.bots.map((b) => [b, S.agents.filter((a) => a.bot === b.id)]).filter(([, l]) => l.length);
+  return panel("agents", "Agents and memory", "What each agent is, when it runs, and every file, app and repo it reads.", groups.length ? groups.map(([b, l]) => fold("a-" + b.id, el("div", { class: "line" }, el("span", { class: "lab" }, b.name), el("div", { class: "val" }, n(l.length, "agent"))), el("div", { class: "in" }, l.map(row)))) : cell(el("p", { class: "m" }, "Connect your agents repo to see them.")));
 }
 const V = {
   overview() {
@@ -250,15 +308,18 @@ const V = {
       pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box];
   },
 
-  agents() {
-    if (!S.agents.length) return [head("Agents and Memory", "Connect your agents repo in Settings to see them.")];
-    const row = (a) => {
-      const by = {}; for (const r of a.reads) (by[r.category] ??= []).push(r);
-      return fold("agent-" + a.name, el("div", { class: "row r-g" }, el("h3", {}, a.name), el("span", {}, a.runs || "No schedule stated"), el("span", { class: "m s num" }, `${a.queue} open`)),
-        el("div", { class: "in" }, el("p", {}, a.description), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`), Object.entries(by).map(([c, rs]) => el("div", { class: "cat" }, el("span", { class: "m" }, c), el("ul", {}, rs.map((r) => el("li", {}, r.name.replace(`agents/${a.name}/`, ""), r.words ? el("span", { class: "m s" }, `  ${n(r.words, "word")}`) : null))))), a.missing.length ? el("p", { class: "err" }, `Named but not found: ${a.missing.join(", ")}`) : null));
+  reports() {
+    const box = el("div");
+    const draw = () => {
+      const hit = S.reports.filter((r) => (!rf.bot || r.bot === rf.bot) && (!rf.agent || r.agent === rf.agent)), days = new Map();
+      for (const r of hit) { const d = day(r.at); days.set(d, [...(days.get(d) ?? []), r]); }
+      box.replaceChildren(...(hit.length ? [] : [el("p", { class: "m" }, "Nothing here.")]), ...[...days].map(([d, l]) => panel("", d, "", l.map(reportRow))));
     };
-    return [head("Agents and Memory", "What each agent is, when it runs, and every file, app and repo its instructions point to.", refresh()),
-      ...S.bots.map((b) => [b, S.agents.filter((a) => a.bot === b.id)]).filter(([, l]) => l.length).map(([b, l]) => panel("a-" + b.id, b.name, n(l.length, "agent"), l.map(row)))];
+    const pick = (k, label, opts) => { const all = [...new Set(S.reports.map((r) => r[k]))].sort(); if (!all.includes(rf[k])) rf[k] = ""; return el("select", { "aria-label": label, onchange: (e) => { rf[k] = e.target.value; draw(); } }, el("option", { value: "" }, label), all.map((v) => el("option", { value: v, selected: rf[k] === v }, opts(v)))); };
+    if (!S.reports.length) return [head("Reports", "Briefings from your bots’ scheduled runs, to read in full.", refresh()), panel("none", "No reports yet", "", cell(el("p", {}, "A bot’s next briefing shows here once its instructions tell it to save one."), el("p", { class: "m s", style: "margin-top:8px" }, "To add one now, tell any connected bot: “Save that to my Control Center reports.”")))];
+    const picks = el("div", { class: "bar picks" }, pick("agent", "All agents", (v) => v), pick("bot", "All bots", name));
+    draw();
+    return [head("Reports", el("span", { id: "unread" }, unread()), refresh()), picks, box];
   },
 
   preferences() {
@@ -286,7 +347,7 @@ const V = {
 
   settings() {
     const val = (f, k) => f.elements[k].value, form = (path, build, done, ...kids) => { const f = el("form", { class: "in", onsubmit: (e) => act(async () => { await api(path, build(f)); await load(); }, done)(e) }, ...kids); return f; };
-    const mcp = location.origin + "/mcp", A = { replies: "When a job finishes", problems: "When something breaks or needs your OK", queue: "When something urgent joins the queue" };
+    const mcp = location.origin + "/mcp", A = { replies: "When a job finishes", problems: "When something breaks or needs your OK", queue: "When something urgent joins the queue", reports: "When a new report arrives" };
     /** Each setting is a line: what it is, its value, what you can do. */
     const box = panel;
     const line = (label, value, ...more) => el("div", { class: "line" }, el("span", { class: "lab" }, label), el("div", { class: "val" }, value), el("div", { class: "do" }, more));
@@ -339,7 +400,7 @@ const V = {
       const f = file.files[0]; file.value = "";
       if (!f) return;
       let d; try { d = JSON.parse(await f.text()); } catch { throw Error("That file isn’t a backup."); }
-      const r = await api("restore", d); await load(); say(`Added ${n(r.jobs, "job")} and ${n(r.breaks, "problem")}. Jobs start switched off.`);
+      const r = await api("restore", d); await load(); say(`Added ${n(r.jobs, "job")}, ${n(r.breaks, "problem")} and ${n(r.reports, "report")}. Jobs start switched off.`);
     }) });
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
       box("bots", "Bots", "Every bot this app works with. Open one to connect or test it.",
@@ -350,10 +411,11 @@ const V = {
         S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), refresh())],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
+      agentsPart(),
       box("connector", "Connector", "One address for every bot. They use it to collect work and report back.",
         line("Address", mcp, copy(mcp, "Copy address")), line("Sign-in", "Your Control Center password, or a key for bots that need one"), line("Last used", S.bridged ? when(S.bridged) : "Never", link("https://claude.ai/customize/connectors", "Open in Claude"))),
       box("alerts", "Notifications", "", phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "line flip" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
-      box("backup", "Backup", "Your jobs, problems and run history, without keys or tokens.",
+      box("backup", "Backup", "Your jobs, problems, reports and run history, without keys or tokens.",
         line("Download", "Save a copy to this device", el("a", { class: "btn", href: "/api/backup", download: "" }, "Download")), line("Restore", "Adds what is missing. Never replaces what is here", el("button", { class: "btn", onclick: () => file.click() }, "Restore")), file),
     ];
   },
@@ -378,6 +440,8 @@ function phonePart() {
 
 // Shell
 function go(to) {
+  // Agents and memory had its own page before it moved into Settings.
+  if (to === "agents") to = "settings";
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;

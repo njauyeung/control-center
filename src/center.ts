@@ -3,7 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
 import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
 import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
-import { HOW, testFor } from "./bots/shared.ts";
+import { HOW, REPORT, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
@@ -28,7 +28,7 @@ const short = (s: string, len: number) => (s.length > len ? `${s.slice(0, len - 
 const hex = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
-const MINUTE = 60_000;
+const MINUTE = 60_000, REPORT_MAX = 100_000;
 /** Marks a run that fixes a problem, followed by which one. */
 const FIX = "fix:";
 
@@ -48,6 +48,7 @@ export class Center extends DurableObject<Env> {
       create table if not exists waits(id text primary key, channel text not null, made text not null, polled text not null, status text not null, result text not null);
       create table if not exists routines(id text primary key, bot text not null, data text not null);
       create table if not exists runs(id integer primary key, at text not null, agent text not null, status text not null, summary text not null);
+      create table if not exists reports(id text primary key, at text not null, bot text not null, agent text not null, title text not null, body text not null, run text not null, seen integer not null default 0);
       create table if not exists breaks(id integer primary key, opened text not null, agent text not null, what text not null, fix text, fixed text, came_back text);
       create table if not exists hidden(agent text not null, item text not null, primary key(agent, item));
       create table if not exists notices(id integer primary key, at text not null, title text not null, body text not null, view text not null);
@@ -277,6 +278,7 @@ export class Center extends DurableObject<Env> {
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
+      reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", prefsRepo: this.repos()?.prefs ?? "", prefs: this.get<Preferences>("prefs") ?? { entries: [], rules: [] }, scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
@@ -352,7 +354,7 @@ export class Center extends DurableObject<Env> {
     }
     const id = this.record(j, how, "started");
     try {
-      const watch = await fire(this.link("claude"), { run_id: id, job: j.name, model: j.model, instructions: j.instructions, context: j.context, known_problems: this.problems(j.name) });
+      const watch = await fire(this.link("claude"), { run_id: id, job: j.name, model: j.model, instructions: j.id.startsWith(FIX) ? j.instructions : `${j.instructions}\n\n${REPORT}`, context: j.context, known_problems: this.problems(j.name) });
       this.sql("update job_runs set watch = ? where id = ?", watch, id);
     } catch (e) {
       const why = e instanceof UserError ? e.message : "It didn't start.";
@@ -661,14 +663,14 @@ export class Center extends DurableObject<Env> {
   /** Everything you wrote or that happened here. Never includes keys, tokens or phones. */
   backup() {
     return { app: "control-center", version: 1, made: now(), jobs: this.jobs().map(({ next, ...j }) => j), breaks: this.sql("select opened, agent, what, fix, fixed, came_back from breaks order by id"),
-      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
+      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), reports: this.sql("select at, bot, agent, title, body from reports order by at"), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
   }
   /** Adds the jobs and problems that aren't here already. Restored jobs stay off, and nothing here is overwritten. */
-  async restore(d: Row): Promise<Result<{ jobs: number; breaks: number }>> {
+  async restore(d: Row): Promise<Result<{ jobs: number; breaks: number; reports: number }>> {
     return this.wrap(async () => {
       if (d.app !== "control-center" || !Array.isArray(d.jobs) || !Array.isArray(d.breaks)) throw new UserError("That isn't a Control Center backup.");
       const have = new Set(this.jobs().map((j) => j.name.toLowerCase()));
-      let jobs = 0, breaks = 0;
+      let jobs = 0, breaks = 0, reports = 0;
       for (const j of d.jobs) {
         if (have.has(String(j?.name).trim().toLowerCase())) continue;
         const r = await this.saveJob({ name: j.name, bot: this.bots().some((b) => b.id === j.bot) ? j.bot : "claude", model: j.model, instructions: j.instructions, context: j.context, when: j.when, origin: j.origin });
@@ -681,7 +683,13 @@ export class Center extends DurableObject<Env> {
         this.sql("insert into breaks(opened, agent, what, fix, fixed, came_back) values(?,?,?,?,?,?)", b.opened, text(b.agent) ?? "", b.what, text(b.fix), text(b.fixed), text(b.came_back));
         breaks++;
       }
-      return { jobs, breaks };
+      // Backups made before reports existed have none.
+      for (const r of Array.isArray(d.reports) ? d.reports : []) {
+        if (![r?.at, r?.bot, r?.agent, r?.title, r?.body].every((v) => typeof v === "string") || r.body.length > REPORT_MAX || this.one("select 1 from reports where at = ? and agent = ? and title = ?", r.at, r.agent, r.title)) continue;
+        this.sql("insert into reports values(?,?,?,?,?,?,'',1)", crypto.randomUUID().slice(0, 8), r.at, r.bot, r.agent, r.title, r.body);
+        reports++;
+      }
+      return { jobs, breaks, reports };
     });
   }
 
@@ -720,7 +728,7 @@ export class Center extends DurableObject<Env> {
 
   // Notifications ----------------------------------------------------------------
 
-  private alerts(): Record<string, boolean> { return { replies: true, problems: true, queue: true, ...this.get<Record<string, boolean>>("alerts") }; }
+  private alerts(): Record<string, boolean> { return { replies: true, problems: true, queue: true, reports: true, ...this.get<Record<string, boolean>>("alerts") }; }
   setAlert(kind: string, on: boolean) { if (kind in this.alerts()) this.set("alerts", { ...this.alerts(), [kind]: on }); }
 
   private async keys(): Promise<Keys> {
@@ -788,7 +796,7 @@ export class Center extends DurableObject<Env> {
       return "Recorded.";
     }
     if (status === "failed" && !this.breaks().some((b) => b.agent === r.name && b.state !== "fix holding")) await this.addBreak(summary || "The run failed.", r.name);
-    await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${r.name} finished` : status === "waiting" ? `${r.name} needs you` : `${r.name} failed`, summary, status === "failed" ? "overview" : "schedules");
+    await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${r.name} finished` : status === "waiting" ? `${r.name} needs you` : `${r.name} failed`, summary, status === "failed" ? "overview" : status === "ok" && this.one("select 1 from reports where run = ?", id) ? "reports" : "schedules");
     return "Recorded.";
   }
   /** Adds a job from a chat with Claude. It stays off until the owner turns it on in the app. */
@@ -807,6 +815,30 @@ export class Center extends DurableObject<Env> {
     if (status !== "ok") await this.notify("problems", status === "failed" ? `${agent} failed` : `${agent} is waiting for you`, summary, status === "failed" ? "overview" : "queue");
     return "Logged.";
   }
+  /** A whole briefing, kept to read later. Sent again the same day under the same title, it replaces the first one. */
+  async saveReport(caller: string, agent: string, name: string, body: string): Promise<string> {
+    agent = agent.trim(); name = name.trim(); body = body.trim();
+    if (!agent || !name || !body) return "Not saved. Give the agent, a title and the report.";
+    if (body.length > REPORT_MAX) return `Not saved. The report is ${body.length} characters and the most is ${REPORT_MAX}. Shorten it and send it again.`;
+    // Claude and Duet share a sign-in, so go by the run or the agent before the caller.
+    const run = this.one("select id, name, bot from job_runs where id = ? and job <> ''", agent), known = this.snapshot().agents.find((a) => a.name.toLowerCase() === agent.toLowerCase());
+    const who = short(run?.name ?? known?.name ?? agent, 80), bot = run?.bot ?? known?.bot ?? caller, day = (t: string) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+    name = short(name, 140);
+    const last = this.one("select id, at from reports where agent = ? and title = ? order by at desc limit 1", who, name);
+    if (last && day(last.at) === day(now())) this.sql("update reports set at = ?, bot = ?, body = ?, run = ?, seen = 0 where id = ?", now(), bot, body, run?.id ?? "", last.id);
+    else this.sql("insert into reports values(?,?,?,?,?,?,?,0)", crypto.randomUUID().slice(0, 8), now(), bot, who, name, body, run?.id ?? "");
+    // A run this app started says when it finishes, so one notification is enough.
+    if (!run && !last) await this.notify("reports", `New report: ${name}`, `From ${who}.`, "reports");
+    return "Saved. It is in the Reports tab. Still finish with log_run.";
+  }
+  /** One report in full. Opening it marks it read. */
+  report(id: string): { body: string } | null {
+    this.sql("update reports set seen = 1 where id = ?", id);
+    const r = this.one("select body from reports where id = ?", id);
+    return r ? { body: String(r.body) } : null;
+  }
+  removeReport(id: string) { this.sql("delete from reports where id = ?", id); }
+
   async addBreak(what: string, agent = "", fromBot = false): Promise<Result<null>> {
     return this.wrap(async () => {
       if (!what.trim()) throw new UserError("Say what broke first.");

@@ -7,6 +7,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.5 Sturdier.** One Claude task for every model, an alert when a run goes quiet, and backup.
 - [ ] **0.6 One adapter per bot.** The folders are in `src/bots/`, each with its own plan and checklist. Claude is built, and so is the shared side: collecting work, changing schedules and moving a job between bots by hand. Each bot now finishes its own folder with `src/bots/BUILD.md`.
 - [x] **0.7 Decisions flow back.** Approve, edit, skip or ask for changes in the queue, or write an instruction, and Duet wakes and passes it to the right channel. Prove it on real channels: contact-pipeline first, email last.
+- [x] **0.11 Reports.** Bots save whole briefings, to read in one place. Agents and memory moved into Settings.
 - [ ] **0.8 Switch bots.** See the plan below.
 - [ ] **0.9 Flow map.** Draw trigger, reads, approval and output for each agent from the scan.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.

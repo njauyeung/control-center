@@ -32,6 +32,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
 
   if (!post) switch (path) {
     case "state": await c.catchUp(env.VERSION?.id ?? ""); return json({ ...(await c.state()), build: env.VERSION?.id ?? "" });
+    case "report": { const r = await c.report(url.searchParams.get("id") ?? ""); return r ? json(r) : json({ error: "That report is gone. Refresh the page." }, 404); }
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
     case "push-key": return json({ key: await c.pushKey() });
@@ -61,6 +62,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "bot-remove": await c.removeBot(s("id")); return json({ ok: true });
     case "phone-add": return out(await c.addPhone(s("endpoint"), url.origin));
     case "phone-remove": await c.removePhone(s("endpoint")); return json({ ok: true });
+    case "report-remove": await c.removeReport(s("id")); return json({ ok: true });
     case "alert": await c.setAlert(s("kind"), d.on === true); return json({ ok: true });
     case "repair": return out(await c.repair(s("key"), s("note")));
     case "fix": return out(await c.fixBreak(Number(d.id), s("fix")));
@@ -77,7 +79,7 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
   };
   const show = async (req: Awaited<ReturnType<OAuthHelpers["parseAuthRequest"]>>, error = "") => {
     const d = await oauth.describeConsent(req), c = await oauth.beginConsent(req);
-    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, receive the answers and work you send it, report its runs and schedules, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
+    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, receive the answers and work you send it, report its runs and schedules, save reports for you, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><label>Control Center password<input type="password" name="password" autocomplete="current-password" autofocus></label>${error && `<p class="e" role="alert">${esc(error)}</p>`}<button name="go" value="yes">Allow</button><button name="go" value="no">Cancel</button></form>`, c.headers, error ? 400 : 200);
   };
   try {

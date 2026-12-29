@@ -25,6 +25,7 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 | Tool | Claude | Grok Bot | Duet | Muse | Status |
 |---|---|---|---|---|---|
 | `log_run`, `report_problem`, `save_routines` | Yes | Yes | Yes | Yes | Built |
+| `save_report` (a whole briefing, for the Reports tab) | Yes | Yes | Yes | Yes | Built |
 | `list_agents`, `get_agent`, `get_health` | Yes | Yes | Yes | Yes | Built |
 | `wait_for_work` (Duet waits for the owner's answers and instructions) | For Duet | No | Yes | No | Built |
 | `get_work` (collect due jobs, schedule changes and answers to queue items, once each) | No | Yes | No | Yes | Built |
