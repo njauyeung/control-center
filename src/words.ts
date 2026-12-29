@@ -12,6 +12,8 @@ export const WORDS: Record<string, Words> = {
   "linkedin-outreach": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a message approves it and logs it as sent. Paste it on LinkedIn yourself." },
   "linkedin-comments": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a comment approves it and saves your wording. Paste it on LinkedIn yourself." },
   "x-comments": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a reply approves it and saves your wording. Paste it on X yourself." },
+  "x-ideas": { how: "check", approve: "Sent to x-posts", skip: "Skipped", means: "The check mark sends the idea to x-posts to draft. Nothing is posted." },
+  "x-posts": { how: "send", approve: "Approved to post", skip: "Skipped", means: "The arrow posts this exact text on X.", sure: "Post this exact text on X?" },
   jobs: {
     how: "check", approve: "Apply for me", manual: "Applied myself", skip: "Deleted",
     means: "The check mark applies for you, the pencil means you applied yourself, and the X deletes it.",
