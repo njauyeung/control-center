@@ -5,7 +5,7 @@ import { checkLink, fire } from "../src/bots/claude/start.ts";
 import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
-import { place } from "../public/flow.js";
+import { place, trees } from "../public/flow.js";
 import { findings, fromPrompt, readQueues, type Routine, scan, schedule, stuck } from "../src/scan.ts";
 
 const files = new Map([
@@ -145,20 +145,21 @@ test("reads an agent's workflow from its Connections table", () => {
   assert.deepEqual([p.flow.reads.map((r) => r.name), p.flow.writes.map((w) => w.name), p.home], [["research"], ["research", "Message to you"], ""]);
 });
 
-test("the map gives every job a card of one size, links them and survives a circle", () => {
-  const job = (name: string, after: string[] = [], reads = 1, writes = 2) => ({ name, bot: "claude", after, reads: Array.from({ length: reads }, (_, i) => ({ name: `R${i}`, use: "" })), writes: Array.from({ length: writes }, (_, i) => ({ name: `W${i}`, use: "", asks: i % 2 === 1 })), asks: writes > 1 });
-  const jobs = [job("both", ["b", "a"]), job("alone", [], 9, 7), job("a"), job("b"), job("third", ["both"]), job("lost", ["gone"], 0, 0)];
-  for (const [width, across] of [[370, 1], [1300, 2]]) {
-    const p = place(jobs, { width, across }), of = (n: string) => p.nodes.filter((x: any) => x.job.name === n), card = (n: string) => p.cards.find((c: any) => c.job.name === n)!;
-    assert.deepEqual([new Set(p.cards.map((c: any) => `${c.w},${c.h}`)).size, p.lines.filter((l: any) => l.kind === "join").length], [1, 3]);
-    // Nine sources and a start fill four boxes, and the last one says how many are left.
-    assert.deepEqual(of("alone").filter((x: any) => ["start", "read"].includes(x.kind)).map((x: any) => x.more ?? 0), [0, 0, 0, 7]);
-    assert.equal(of("alone").filter((x: any) => x.kind === "write").reduce((t: number, x: any) => t + (x.more ?? 1), 0), 7);
-    if (across === 2) assert.ok(card("both").x > card("a").x); else assert.ok(card("both").y > card("a").y && card("both").y > card("b").y);
-    for (const l of [p.nodes.map((x: any) => ({ ...x, w: p.w, h: p.h })), p.cards]) for (const m of l) for (const o of l) assert.ok(m === o || Math.abs(m.x - o.x) >= m.w || Math.abs(m.y - o.y) >= m.h);
-    assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.x + p.w <= width && n.y + p.h <= p.height));
+test("the map draws every source, links jobs left to right and survives a circle", () => {
+  const job = (name: string, after: string[] = [], reads = 1, files = 0, writes = 2) => ({ name, after, start: { title: "Daily" }, reads: Array.from({ length: reads }, (_, i) => ({ name: `R${i}`, use: "" })), files: Array.from({ length: files }, (_, i) => ({ name: `F${i}`, path: `a/F${i}`, use: "" })), writes: Array.from({ length: writes }, (_, i) => ({ name: `W${i}`, use: "", asks: i % 2 === 1 })), asks: writes > 1 });
+  const groups = trees([job("alone", [], 6, 25, 7), job("both", ["b", "a"]), job("a"), job("b"), job("third", ["both"], 2, 14), job("lost", ["gone"], 0, 0, 0)]);
+  assert.deepEqual(groups.map((g: any) => g.map((j: any) => j.name)), [["both", "a", "b", "third"], ["alone"], ["lost"]]);
+  for (const g of groups) {
+    const p = place(g), of = (n: string, kind: string) => p.nodes.filter((x: any) => x.job.name === n && x.kind === kind);
+    for (const j of g) assert.deepEqual([of(j.name, "read").length, of(j.name, "file").length, of(j.name, "write").length], [j.reads.length, j.files.length, j.writes.length]);
+    for (const m of p.nodes) for (const o of p.nodes) assert.ok(m === o || Math.abs(m.x - o.x) >= p.w || Math.abs(m.y - o.y) >= p.h);
+    assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.y >= 0 && n.x + p.w <= p.width && n.y + p.h <= p.height));
+    if (g.length > 1) { assert.equal(p.lines.filter((l: any) => l.kind === "join").length, 3); assert.ok(of("both", "agent")[0].x > of("a", "agent")[0].x && of("third", "agent")[0].x > of("both", "agent")[0].x); }
+    // In two columns, a line from the first runs between the boxes of the second.
+    const agent = of("alone", "agent")[0], ins = p.nodes.filter((x: any) => x.job.name === "alone" && x.x < agent?.x), first = ins.filter((x: any) => x.x === 0), second = ins.filter((x: any) => x.x > 0);
+    for (const a of first) for (const b of second) assert.ok(a.y + p.h / 2 <= b.y || a.y + p.h / 2 >= b.y + p.h);
   }
-  assert.equal(place([job("a", ["b"]), job("b", ["a"])], { width: 900 }).cards.length, 2);
+  assert.equal(place([job("a", ["b"]), job("b", ["a"])]).nodes.filter((x: any) => x.kind === "agent").length, 2);
 });
 
 test("work between bots is read apart from what waits for the owner", () => {

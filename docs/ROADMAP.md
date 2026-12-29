@@ -11,6 +11,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [ ] **0.8 Switch bots.** See the plan below.
 - [x] **0.9 Flow map.** Draws trigger, reads, approval and output for each agent from its Connections table. Steps the owner adds join agents and can become jobs.
 - [x] **0.13 Two queues.** Work for the owner and work between bots are shown apart, with a log for each.
+- [x] **0.14 Every document on the map.** Each workflow shows what starts it, every app and document it reads, approvals and results.
 - [ ] **0.12 Chains.** Start a step when everything that feeds it has finished, instead of at a set time. Only for steps the owner has turned on.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.

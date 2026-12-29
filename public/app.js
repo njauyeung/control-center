@@ -1,9 +1,9 @@
-import { place } from "./flow.js";
+import { place, trees } from "./flow.js";
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { tab: "you", bot: "", agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "" };
+const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { one: "", fit: false };
 /** Reports already opened, so redrawing the page doesn't fetch them again. */
 const bodies = new Map();
 
@@ -52,7 +52,7 @@ const refresh = () => el("button", { class: "btn", onclick: change("refresh", {}
 const ICON = {
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   bin: '<path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.500"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',
-  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   heart: '<path d="M12 20S4 15 4 9.300A4.200 4.200 0 0 1 12 7a4.200 4.200 0 0 1 8 2.300C20 15 12 20 12 20z"/>', reply: '<path d="M20 11.500a7.500 7.500 0 0 1-11 6.600L4 19.500l1.400-4.600A7.500 7.500 0 1 1 20 11.500z"/>',
 };
 const icon = (k) => { const e = el("span", { class: "ic", "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`; return e; };
@@ -263,7 +263,20 @@ function taskPart(r) {
     sent.map((a) => el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), a.note.split("The task: ")[1] ?? "", el("span", { class: "m" }, ` ${{ queued: WAIT(), started: "Duet is adding it now", ok: "Added", failed: "Didn’t work", waiting: "Duet needs you" }[a.status]}${a.result ? `: ${a.result}` : ""}`)))));
 }
 // The workflow map
-const KIND = { start: "clock", from: "link", read: "inn", agent: "bot", ask: "hand", write: "outt", to: "link" }, TITLE = { start: "Starts", from: "Carries on from", read: "Reads", agent: "Agent", ask: "You approve", write: "Result", to: "Hands on to" };
+const KIND = { start: "clock", from: "link", read: "inn", file: "doc", agent: "bot", ask: "hand", write: "outt", to: "link" }, TITLE = { start: "Starts", from: "Carries on from", read: "Reads", file: "Reads", agent: "Agent", ask: "You approve", write: "Result", to: "Hands on to" };
+const SORT = { "Rules and gates": "Rule", "How-to": "How-to", Scripts: "Script", "Live state": "Live state" };
+/** Each document an agent opens, in the order it matters: its instructions, rules, how-tos, scripts, then live state. */
+function filesOf(a) {
+  const short = (p) => p.split("/").slice(/^(readme|instructions)\./i.test(p.split("/").pop()) ? -2 : -1).join("/"), size = (w) => (w ? ` · ${n(w, "word")}` : ""), rank = (c) => (Object.keys(SORT).indexOf(c) + 1 || 9);
+  return [...(a.home ? [{ name: "instructions.md", path: a.home, use: `Start here${size(a.words)}` }] : []),
+    ...a.reads.filter((r) => r.name !== a.home && !["Apps and web", "Other repos"].includes(r.category)).sort((x, y) => rank(x.category) - rank(y.category)).map((r) => ({ name: short(r.name), path: r.name, use: `${SORT[r.category] ?? r.category}${size(r.words)}` })),
+    ...a.missing.map((m) => ({ name: short(m), path: m, use: "Named but not found", lost: true }))];
+}
+/** Apps and repos: the ones its Connections table explains, then any others its files name. */
+function sourcesOf(a, f) {
+  const had = new Set(f.reads.map((r) => r.name)), more = a.reads.filter((r) => ["Apps and web", "Other repos"].includes(r.category)).map((r) => ({ name: r.category === "Other repos" ? r.name.split("/").pop() : r.name, use: r.category === "Other repos" ? "Repo" : "App" })).filter((r) => !had.has(r.name) && had.add(r.name));
+  return [...(a.picks ? [{ name: "Bot queue", use: "Work other bots left for it" }] : []), ...f.reads, ...more];
+}
 /** Everything the map draws: your agents, plus the steps you added. */
 function flowJobs() {
   const agents = S.agents.map((a) => {
@@ -271,30 +284,33 @@ function flowJobs() {
     const r = [...S.routines, ...S.noted].find((x) => x.bot === a.bot && (x.channel === a.name || x.name === a.name || titles.includes(x.name.toLowerCase()))), bad = r?.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
     const off = j ? !j.on : r && !r.enabled, tone = off ? "" : j ? (last ? RUN[last.status][0] : "") : bad ? "red" : r?.lastRun ? "green" : "";
     const when = j ? j.schedule : a.runs.replace(/^\s*(routine\s+)?"[^"]+",?\s*/i, "") || r?.schedule || "";
-    return { name: a.name, bot: a.bot, botName: name(a.bot), after: f.after, reads: f.reads, writes: f.writes, asks: f.asks, queue: waiting().filter((i) => i.agent === a.name).length, start: /^on demand/i.test(when) || !when ? { title: "When you ask", sub: "" } : { title: off ? "Paused" : "On a schedule", sub: when }, tone, ran: last?.at ?? r?.lastRun ?? "", agent: a, sched: r || j };
+    return { name: a.name, bot: a.bot, botName: name(a.bot), after: f.after, reads: sourcesOf(a, f), files: filesOf(a), writes: f.writes, asks: f.asks, queue: waiting().filter((i) => i.agent === a.name).length, start: /^on demand/i.test(when) || !when ? { title: "When you ask", sub: "" } : { title: off ? "Paused" : "On a schedule", sub: when }, tone, ran: last?.at ?? r?.lastRun ?? "", agent: a, sched: r || j };
   });
-  const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
+  const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], files: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
   return [...agents, ...steps];
 }
 /** The words in one box. */
-function label({ kind, job: j, title, more }) {
-  if (more) return [`+${more} more`, ""];
+function label({ kind, job: j, title, sub }) {
   if (kind === "start") { const brief = j.start.sub.replace(/\s*\(?\b(America\/)?(Toronto|New[ _]York|EST|EDT|ET)\b\)?/g, "").replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day( to |, | and |-)/g, "$1$2").replace(/( to | and |, |-)(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day\b/g, "$1$2").replace(/([A-Z][a-z]{2}) to (?=[A-Z][a-z]{2}\b)/g, "$1-").trim().replace(/^[a-z]/, (c) => c.toUpperCase()); return j.start.title === "On a schedule" ? [brief.replace(/ ?(\d{1,2}:\d\d [AP]M).*/, ""), brief.match(/\d{1,2}:\d\d [AP]M.*/)?.[0] ?? ""] : [j.start.title, brief]; }
-  if (kind === "ask") return ["You approve", j.queue ? `${j.queue} waiting` : ""];
-  if (kind === "agent") return [j.name.replaceAll("_", "_\u200b"), j.step && !j.step.job ? "Planned" : j.botName];
-  return [title.replaceAll("_", "_\u200b"), kind === "from" ? "Its result" : kind === "to" ? "Carries on" : ""];
+  if (kind === "ask") return ["You approve", j.queue ? `${j.queue} waiting` : "Before it goes out"];
+  if (kind === "agent") return [j.name.replaceAll("_", "_\u200b"), j.step ? (j.step.job ? "Step you added" : "Planned") : j.files.length ? `Reads ${n(j.files.length, "document")}` : "Works from its prompt"];
+  return [title.replaceAll("_", "_\u200b"), kind === "from" ? "Its result" : kind === "to" ? "Carries on" : sub];
 }
-/** Every job on one map, always as wide as the screen. */
+/** One picture: a job, or several that carry on from each other. */
 function map(jobs) {
-  const small = innerWidth <= 720, width = small ? innerWidth - 12 : Math.min(innerWidth - 64 - 2 * Math.min(40, Math.max(16, innerWidth * 0.03)), 1320);
-  const p = place(jobs, small ? { width, across: 1, h: 40, gap: 13, y: 6, pad: 8, side: 13, row: 18 } : { width, across: width > 1000 ? 2 : 1, h: 46 }), svg = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+  const small = innerWidth <= 720, p = place(jobs, small ? { w: 172, x: 30 } : {}), svg = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
   const lines = svg("svg", { width: p.width, height: p.height, "aria-hidden": "true" });
   for (const l of p.lines) lines.append(svg("path", { d: l.d, class: l.kind }));
-  return el("div", { class: "map tree" + (small ? " tight small" : width > 1000 ? " tight" : ""), style: `width:${p.width}px;height:${p.height}px` }, p.cards.map((c) => el("div", { class: `band b-${c.job.bot}`, style: `left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px` })), lines,
-    p.nodes.map((x) => {
-      const j = x.job, [t, sub] = label(x), tone = x.kind === "agent" ? j.tone : x.kind === "ask" && j.queue ? "amber" : "";
-      return el("button", { type: "button", class: `node k-${x.kind} b-${j.bot}${x.kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, "aria-label": `${j.name}, ${TITLE[x.kind]}: ${t} ${sub}`, style: `left:${x.x}px;top:${x.y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(x.kind, j, x.more ? "" : x.title) }, icon(KIND[x.kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
-    }));
+  const tree = el("div", { class: "tree", style: `width:${p.width}px;height:${p.height}px` }, lines, p.nodes.map((x) => {
+    const j = x.job, [t, sub] = label(x), tone = x.lost ? "amber" : x.kind === "agent" ? j.tone : x.kind === "ask" && j.queue ? "amber" : "";
+    return el("button", { type: "button", class: `node k-${x.kind}${x.kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, title: [t, sub].filter(Boolean).join("\n"), "aria-label": `${j.name}, ${TITLE[x.kind]}: ${t} ${sub}`, style: `left:${x.x}px;top:${x.y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(x.kind, j, x.path ?? x.title) }, icon(KIND[x.kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
+  }));
+  // Shrinking keeps the whole shape in view. Boxes still open in full.
+  if (wf.fit) tree.style.zoom = String(Math.min(1, (Math.min(innerWidth - (small ? 62 : 200), 1284)) / p.width));
+  const flow = el("div", { class: "flow", tabindex: "0", role: "group", "aria-label": `${jobs.map((j) => j.name).join(", ")}: workflow map` }, tree);
+  // With a mouse, drag the background to move around.
+  flow.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button || e.target.closest(".node")) return; const x = e.clientX, at = flow.scrollLeft, move = (m) => { flow.scrollLeft = at - (m.clientX - x); }; flow.classList.add("held"); addEventListener("pointermove", move); addEventListener("pointerup", () => { flow.classList.remove("held"); removeEventListener("pointermove", move); }, { once: true }); });
+  return flow;
 }
 /** A sheet over the page. It closes with its button, Escape or a tap outside. */
 function sheet(title, sub, ...body) {
@@ -312,6 +328,7 @@ function about(kind, j, one = "") {
   const jump = (x) => { const o = jobs.find((k) => k.name === x); return o ? el("button", { class: "jump", type: "button", onclick: () => about("agent", o) }, x) : x; };
   if (kind === "start") return sheet(j.start.title, j.name, el("p", {}, j.start.sub || (j.step ? "This step is only a plan so far. Make it a job to give it a time." : "It has no schedule. It runs when you ask its bot.")), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
   if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
+  if (kind === "file") { const f = j.files.find((x) => x.path === one), rest = jobs.filter((o) => o.name !== j.name && o.files.some((x) => x.path === f.path)).map((o) => o.name); return sheet(f.name, `Read by ${j.name}`, el("p", {}, f.use), el("p", { class: "m s" }, f.path), also("Also read by", rest), !f.lost && S.repo && el("div", { class: "bar" }, link(`https://github.com/${S.repo}/blob/main/${f.path}`, "Open on GitHub"))); }
   if (kind === "read") return sheet("Reads", j.name, list([...(one ? [] : j.after).map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.filter((r) => !one || r.name === one).map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
   if (kind === "write") { const on = one ? [] : jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.filter((w) => !one || w.name === one).map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab" && (!one || one === w.name)) && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next)); }
   if (j.step) return sheet(j.name, `${j.botName}, step you added`, !j.step.job && el("p", { class: "note" }, "A plan. Nothing runs yet"), el("p", {}, el("span", { class: "m" }, "Uses: "), j.after.join(", ")), el("p", { class: "msg" }, j.step.what),
@@ -331,7 +348,7 @@ function stepForm(s = null, from = []) {
     const v = (k) => f.elements[k].value;
     if (!picked.size) throw Error("Pick at least one agent whose work it uses.");
     await api("step-save", { id: s?.id, name: v("name"), bot: v("bot"), what: v("what"), inputs: [...picked] });
-    const v2 = v("name"); $("sheet")?.close(); wf.bot = ""; await load(); document.querySelector(`.node[aria-label^="${CSS.escape(v2)}, Agent"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const v2 = v("name"); $("sheet")?.close(); wf.one = ""; await load(); document.querySelector(`.node[aria-label^="${CSS.escape(v2)}, Agent"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, "Saved to your map") },
     el("fieldset", {}, el("legend", { class: "s" }, "Whose work does it use?"), jobs.map((j) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: picked.has(j.name), onchange: (e) => (e.target.checked ? picked.add(j.name) : picked.delete(j.name)) }), el("span", {}, j.name, el("span", { class: "m s" }, ` ${j.botName}`))))),
     field("Name", { name: "name", required: true, maxlength: "80", value: s?.name ?? "", placeholder: "For example: Monday market brief" }),
@@ -341,55 +358,57 @@ function stepForm(s = null, from = []) {
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, s ? "Save" : "Add to map")));
   sheet(s ? `Edit ${s.name}` : "Add a step", "It joins the work of other agents into one new job.", f);
 }
+/** One part of the queue. Its colour and icon say who it waits for. */
+const lane = (id, kind, ic, title, count, sub, ...kids) => el("section", { id, class: `box lane k-${kind}` }, el("header", {}, icon(ic), el("div", {}, el("h2", {}, title), el("p", { class: "m s" }, sub)), el("b", { class: "count" }, count.toLocaleString())), kids);
 /** Everything a bot has sent you to decide. */
 function forYou() {
   const box = el("div"), draw = () => {
-    const hit = waiting().filter((i) => (!q.rag || i.rag === q.rag) && (!q.agent || i.agent === q.agent) && (!q.from || i.sentBy === q.from)), by = new Map(), sent = S.pending.filter((d) => !q.agent || d.agent === q.agent);
+    const hit = waiting().filter((i) => (!q.rag || i.rag === q.rag) && (!q.agent || i.agent === q.agent) && (!q.from || i.sentBy === q.from)), by = new Map();
     for (const i of hit) by.set(i.agent, [...(by.get(i.agent) ?? []), i]);
-    const groups = [...by].map(([a, l]) => {
+    box.replaceChildren(...[...by].map(([a, l]) => {
       const red = l.filter((i) => i.rag === "red").length, from = new Set(l.map((i) => i.sentBy).filter(Boolean)), off = l.some((i) => !i.can);
-      return el("section", { class: "box" }, lazy("q-" + a, cell(el("h2", {}, a), el("p", { class: "m s" }, [n(l.length, "item"), red && `${red} urgent`, from.size === 1 && `sent by ${name([...from][0])}`].filter(Boolean).join(", "))),
-        () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(card))));
-    });
-    box.replaceChildren(...groups, ...(hit.length ? [] : [el("p", { class: "m", style: "margin-bottom:24px" }, "Nothing here.")]),
-      panel("pending", "Pending", sent.length ? "You’ve answered these. Each one leaves when its bot reports it done." : "Nothing pending. Items you approve or delete wait here until their bot reports back.", sent.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
-        d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back")))));
+      return lazy("q-" + a, cell(el("h3", {}, dot(red ? "red" : l.some((i) => i.rag === "amber") ? "amber" : "green"), a), el("p", { class: "m s" }, [n(l.length, "item"), red && `${red} urgent`, from.size === 1 && `sent by ${name([...from][0])}`].filter(Boolean).join(", "))),
+        () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(card)));
+    }), ...(hit.length ? [] : [cell(el("p", { class: "m" }, waiting().length ? "Nothing matches these filters." : "Nothing is waiting for you."))]));
   };
   const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; if (k === "agent" && q.agent) open.add("q-" + q.agent); draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
   const all = (k) => [...new Set(S.queue.map((i) => i[k]).filter(Boolean))].sort();
   draw();
-  return [el("div", { class: "bar picks" },
-    pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box];
+  return lane("for-you", "ask", "hand", "Human approval", waiting().length, "A bot asked. You decide.", el("div", { class: "bar picks" },
+    pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box);
 }
 const agent = (a) => S.agents.find((x) => x.name === a);
 /** "luma-events (Grok Bot) → email-outreach (Duet)" */
 const route = (from, sent, to, by) => { const who = (a, b) => [a, b && el("span", { class: "m" }, ` ${name(b)}`)]; return el("p", { class: "s route" }, el("span", {}, who(from, sent)), icon("link"), el("span", {}, who(to, by || agent(to)?.bot))); };
-const botPick = (list) => { const used = [...new Set(list.filter(Boolean))].sort(); if (!used.includes(q.bot)) q.bot = ""; return used.length > 1 && el("div", { class: "bar picks" }, el("select", { "aria-label": "Bot", onchange: (e) => { q.bot = e.target.value; go("queue"); } }, el("option", { value: "" }, "All bots"), used.map((b) => el("option", { value: b, selected: q.bot === b }, name(b))))); };
 /** Work bots leave for each other. Nothing here waits for you. */
 function botToBot() {
-  const doer = (t) => t.startedBy || agent(t.to)?.bot, pick = botPick(S.tasks.flatMap((t) => [t.sentBy, doer(t)])), list = S.tasks.filter((t) => !q.bot || t.sentBy === q.bot || doer(t) === q.bot);
   const row = (t) => {
     const days = Math.floor((Date.now() - Date.parse(t.started || t.added)) / 864e5), a = agent(t.to), slow = t.started ? days >= 1 : days >= 3;
-    return fold(`t-${t.to}/${t.id}`, cell(el("h3", {}, dot(slow ? "amber" : t.started ? "green" : ""), t.title), route(t.from, t.sentBy, t.to, t.startedBy), el("p", { class: "m s" }, t.started ? `Started ${when(t.started)}` : `Added ${day(t.added + "T12:00").replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}${t.expires ? ` · ${expiry(t.expires)}` : ""}`)),
+    return fold(`t-${t.to}/${t.id}`, cell(el("h3", {}, dot(slow ? "amber" : t.started ? "green" : ""), t.title), route(t.from, t.sentBy, t.to, t.startedBy), el("p", { class: "m s" }, t.started ? `Being worked on since ${when(t.started)}` : `Waiting to be picked up · added ${day(t.added + "T12:00").replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}${t.expires ? ` · ${expiry(t.expires).toLowerCase().replace(/ ([a-z]{3}) (\d)/, (_, m, d) => ` ${m[0].toUpperCase()}${m.slice(1)} ${d}`)}` : ""}`)),
       el("div", { class: "in" }, el("p", {}, t.action), t.notes && md(t.notes), !t.started && a && !a.picks && el("p", { class: "note" }, `${t.to} isn’t set up to pick up work from other bots yet. Its instructions need a “Bot queue” section.`), web(t.link) && el("div", { class: "bar" }, link(t.link, "Open link"))));
   };
-  const on = list.filter((t) => t.started), idle = list.filter((t) => !t.started);
-  return el("div", {}, pick, panel("working", "Being worked on", on.length ? "" : "No bot is on another bot’s task right now.", on.map(row)), panel("idle", "Waiting to be picked up", idle.length ? "Each one starts when the receiving agent next runs." : "Nothing is waiting.", idle.map(row)));
+  const list = [...S.tasks].sort((a, b) => !!b.started - !!a.started);
+  return lane("bot-to-bot", "agent", "bot", "Bot to bot", list.length, "A bot asked. Another bot does it, so you don’t need to act.", list.length ? list.map(row) : cell(el("p", { class: "m" }, "No bot has left work for another.")));
+}
+/** What you have answered and a bot hasn't finished yet. */
+function pending() {
+  return lane("pending", "start", "clock", "Pending", S.pending.length, "You answered. Each one leaves when its bot reports it done.", S.pending.length ? S.pending.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
+    d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back"))) : cell(el("p", { class: "m" }, "Nothing is pending.")));
 }
 /** Both logs together: what you decided, and what bots did for each other. */
 function finished() {
-  const pick = botPick([...S.decided, ...S.done].flatMap((r) => [r.sentBy, r.by])), TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "not actioned": "", "couldn't do": "red" };
+  const TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "not actioned": "", "couldn't do": "red" };
   const row = (r) => cell(el("h3", {}, dot(TONE[r.outcome] ?? "amber"), S.queueRepo ? out(`https://github.com/${S.queueRepo}/blob/main/${r.file}`, r.title) : r.title),
     r.to ? route(r.from, r.sentBy, r.to, r.by) : el("p", { class: "s" }, r.from, r.sentBy && el("span", { class: "m" }, ` ${name(r.sentBy)}`)), r.result && el("p", { class: "s" }, r.result), el("p", { class: "m s" }, `${r.outcome[0]?.toUpperCase() ?? ""}${r.outcome.slice(1)} · ${day(r.day + "T12:00")}`));
-  const box = (id, title, sub, none, all) => { const l = all.filter((r) => !q.bot || r.sentBy === q.bot || r.by === q.bot); return panel(id, title, l.length ? sub : none, l.slice(0, 8).map(row), l.length > 8 && lazy(id + "-more", cell(el("h3", { class: "m" }, `Show ${l.length - 8} more`)), () => el("div", {}, l.slice(8).map(row)))); };
-  return el("div", {}, pick, el("div", { class: "both" }, box("log-you", "You decided", "Asked by a bot, answered by you.", "Nothing yet.", S.decided), box("log-bots", "Bots finished", "Asked by a bot, done by another bot.", "Nothing yet. Work one bot finishes for another shows here.", S.done)));
+  const log = (id, title, sub, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? `${sub} Newest ${l.length}.` : "Nothing yet.")), () => el("div", {}, l.map(row)));
+  return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, "The newest from both logs.", log("log-you", "Human approval", "Asked by a bot, answered by you.", S.decided), log("log-bots", "Bot to bot", "Asked by a bot, done by another.", S.done));
 }
 const V = {
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, list = waiting(), red = list.filter((i) => i.rag === "red").length, read = new Date(S.scanned), today = read.toDateString() === new Date().toDateString();
-    const out = [head("Overview", "", S.repo && refresh())], see = (rag) => () => { Object.assign(q, { tab: "you", agent: "", from: "", rag }); go("queue"); scrollTo(0, 0); };
-    if (S.repo) out.push(el("div", { class: "big" }, el("button", { onclick: see("") }, el("b", {}, list.length.toLocaleString()), "Outstanding"), el("button", { onclick: see("red") }, el("b", {}, red.toLocaleString()), "Urgent"), el("button", { onclick: () => { Object.assign(q, { tab: "you", agent: "", from: "", rag: "" }); go("queue"); $("pending").scrollIntoView(); } }, el("b", {}, S.pending.length.toLocaleString()), "Pending"), el("div", {}, el("b", {}, S.scanned ? read.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" }) : "Never"), "Last refresh")));
+    const out = [head("Overview", "", S.repo && refresh())], see = (rag) => () => { Object.assign(q, { agent: "", from: "", rag }); go("queue"); scrollTo(0, 0); };
+    if (S.repo) out.push(el("div", { class: "big" }, el("button", { onclick: see("") }, el("b", {}, list.length.toLocaleString()), "Outstanding"), el("button", { onclick: see("red") }, el("b", {}, red.toLocaleString()), "Urgent"), el("button", { onclick: () => { Object.assign(q, { agent: "", from: "", rag: "" }); go("queue"); $("pending").scrollIntoView(); } }, el("b", {}, S.pending.length.toLocaleString()), "Pending"), el("div", {}, el("b", {}, S.scanned ? read.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" }) : "Never"), "Last refresh")));
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.map(([t, ok, id]) => el("li", {}, el("span", { class: ok ? "done" : "" }, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
     out.push(trouble());
@@ -419,19 +438,19 @@ const V = {
   },
 
   queue() {
-    const busy = S.tasks.length, top = [head("Queue", `${waiting().length.toLocaleString()} waiting for you, ${busy ? n(busy, "task") : "nothing"} between bots.`, refresh()),
-      el("div", { class: "bar picks chips", role: "group", "aria-label": "Which queue" }, [["you", `For you (${waiting().length.toLocaleString()})`], ["bots", `Bot to bot (${busy.toLocaleString()})`], ["done", "Finished"]].map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(q.tab === k), onclick: () => { q.tab = k; go("queue"); } }, t)))];
-    return [...top, { you: forYou, bots: botToBot, done: finished }[q.tab]()];
+    return [head("Queue", `${waiting().length.toLocaleString()} waiting for you. ${S.tasks.length ? n(S.tasks.length, "task") : "Nothing"} between bots.`, refresh()), forYou(), botToBot(), pending(), finished()];
   },
 
   workflows() {
-    const jobs = flowJobs();
+    const jobs = flowJobs(), all = trees(jobs);
     if (!jobs.length) return [head("Workflows", "Connect your agents repo in Settings to see how your jobs run.")];
-    const used = S.bots.filter((b) => jobs.some((j) => j.bot === b.id));
-    if (!used.some((b) => b.id === wf.bot)) wf.bot = "";
-    return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" },
-      el("select", { "aria-label": "Bot", onchange: (e) => { wf.bot = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All bots"), used.map((b) => el("option", { value: b.id, selected: wf.bot === b.id }, b.name))),
-      el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))), el("p", { class: "key m s" }, used.filter((b) => !wf.bot || b.id === wf.bot).map((b) => el("span", {}, el("i", { class: `sq k-agent b-${b.id}` }), b.name)), el("span", {}, el("i", { class: "sq k-ask" }), "Waits for you")), map(jobs.filter((j) => !wf.bot || j.bot === wf.bot).sort((a, b) => used.findIndex((x) => x.id === a.bot) - used.findIndex((x) => x.id === b.bot)))];
+    if (!jobs.some((j) => j.name === wf.one)) wf.one = "";
+    const shown = all.filter((g) => !wf.one || g.some((j) => j.name === wf.one));
+    return [head("Workflows", "Each job from start to finish. Tap a box to see what is behind it.", el("div", { class: "tools" }, el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))),
+      el("div", { class: "bar picks chips" }, el("select", { "aria-label": "Workflow", onchange: (e) => { wf.one = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All workflows"), jobs.map((j) => j.name).sort().map((x) => el("option", { value: x, selected: wf.one === x }, x))),
+        el("button", { class: "chip", "aria-pressed": String(wf.fit), onclick: () => { wf.fit = !wf.fit; go("workflows"); } }, "Fit to screen")),
+      el("p", { class: "key m s" }, [["start", "Starts it"], ["read", "App or repo it reads"], ["file", "Document it reads"], ["agent", "Agent"], ["ask", "Needs your approval"], ["write", "Where it goes"]].map(([k, t]) => el("span", {}, el("i", { class: "sq k-" + k }), t))),
+      ...shown.map((g) => panel("w-" + g[0].name, g.map((j) => j.name).join(", "), [g.length > 1 && "These pick up where another one stops", n(g.reduce((t, j) => t + j.files.length, 0), "document"), g.some((j) => j.asks) ? "needs your approval" : "no approval needed"].filter(Boolean).join(" · "), map(g)))];
   },
 
   reports() {
@@ -551,7 +570,10 @@ function go(to) {
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;
+  // A map keeps its place when the page redraws itself.
+  const was = new Map([...document.querySelectorAll(".flow")].map((e) => [e.parentElement.id, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
+  document.querySelectorAll(".flow").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
   // While something is running, keep the page fresh, but never while you are typing.
