@@ -145,16 +145,18 @@ test("reads an agent's workflow from its Connections table", () => {
   assert.deepEqual([p.flow.reads.map((r) => r.name), p.flow.writes.map((w) => w.name), p.home], [["research"], ["research", "Message to you"], ""]);
 });
 
-test("the map gives every job one same-size row, links them and survives a circle", () => {
-  const job = (name: string, bot = "claude", after: string[] = [], reads = 1) => ({ name, bot, after, reads: Array(reads).fill({ name: "Web", use: "" }), writes: [{ name: "Reports", use: "", asks: false }, { name: "Mail", use: "", asks: true }], asks: true });
-  const jobs = [job("both", "claude", ["b", "a"]), job("alone", "claude", [], 9), job("a"), job("b", "duet"), job("lost", "duet", ["gone"], 0)];
-  for (const width of [370, 1300]) {
-    const p = place(jobs, ["claude", "duet", "muse"], { width }), row = (n: string) => p.nodes.filter((x: any) => x.job.name === n);
-    assert.deepEqual(p.nodes.filter((x: any) => x.kind === "agent").map((x: any) => x.job.name), ["a", "both", "alone", "b", "lost"]);
-    assert.deepEqual([row("alone").length, row("lost").length, new Set(row("alone").map((x: any) => x.y)).size], [5, 5, 1]);
-    assert.deepEqual([p.boxes.map((b: any) => b.count), p.lines.filter((l: any) => l.kind === "join").length], [[3, 2], 2]);
-    for (const m of p.nodes) for (const o of p.nodes) assert.ok(m === o || Math.abs(m.x - o.x) >= p.w || Math.abs(m.y - o.y) >= p.h);
+test("the map gives every job a card of one size, links them and survives a circle", () => {
+  const job = (name: string, after: string[] = [], reads = 1, writes = 2) => ({ name, bot: "claude", after, reads: Array.from({ length: reads }, (_, i) => ({ name: `R${i}`, use: "" })), writes: Array.from({ length: writes }, (_, i) => ({ name: `W${i}`, use: "", asks: i % 2 === 1 })), asks: writes > 1 });
+  const jobs = [job("both", ["b", "a"]), job("alone", [], 9, 7), job("a"), job("b"), job("third", ["both"]), job("lost", ["gone"], 0, 0)];
+  for (const [width, across] of [[370, 1], [1300, 2]]) {
+    const p = place(jobs, { width, across }), of = (n: string) => p.nodes.filter((x: any) => x.job.name === n), card = (n: string) => p.cards.find((c: any) => c.job.name === n)!;
+    assert.deepEqual([new Set(p.cards.map((c: any) => `${c.w},${c.h}`)).size, p.lines.filter((l: any) => l.kind === "join").length], [1, 3]);
+    // Nine sources and a start fill four boxes, and the last one says how many are left.
+    assert.deepEqual(of("alone").filter((x: any) => ["start", "read"].includes(x.kind)).map((x: any) => x.more ?? 0), [0, 0, 0, 7]);
+    assert.equal(of("alone").filter((x: any) => x.kind === "write").reduce((t: number, x: any) => t + (x.more ?? 1), 0), 7);
+    if (across === 2) assert.ok(card("both").x > card("a").x); else assert.ok(card("both").y > card("a").y && card("both").y > card("b").y);
+    for (const l of [p.nodes.map((x: any) => ({ ...x, w: p.w, h: p.h })), p.cards]) for (const m of l) for (const o of l) assert.ok(m === o || Math.abs(m.x - o.x) >= m.w || Math.abs(m.y - o.y) >= m.h);
     assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.x + p.w <= width && n.y + p.h <= p.height));
   }
-  assert.equal(place([job("a", "claude", ["b"]), job("b", "claude", ["a"])], ["claude"], { width: 900 }).nodes.length, 10);
+  assert.equal(place([job("a", ["b"]), job("b", ["a"])], { width: 900 }).cards.length, 2);
 });

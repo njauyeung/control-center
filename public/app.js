@@ -1,4 +1,4 @@
-import { COLUMNS, place } from "./flow.js";
+import { place } from "./flow.js";
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
@@ -261,7 +261,7 @@ function taskPart(r) {
     sent.map((a) => el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), a.note.split("The task: ")[1] ?? "", el("span", { class: "m" }, ` ${{ queued: WAIT(), started: "Duet is adding it now", ok: "Added", failed: "Didn’t work", waiting: "Duet needs you" }[a.status]}${a.result ? `: ${a.result}` : ""}`)))));
 }
 // The workflow map
-const KIND = { start: "clock", read: "inn", agent: "bot", ask: "hand", write: "outt" }, TITLE = { start: "Starts", read: "Reads", agent: "Agent", ask: "You approve", write: "Results" };
+const KIND = { start: "clock", from: "link", read: "inn", agent: "bot", ask: "hand", write: "outt", to: "link" }, TITLE = { start: "Starts", from: "Carries on from", read: "Reads", agent: "Agent", ask: "You approve", write: "Result", to: "Hands on to" };
 /** Everything the map draws: your agents, plus the steps you added. */
 function flowJobs() {
   const agents = S.agents.map((a) => {
@@ -274,27 +274,25 @@ function flowJobs() {
   const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
   return [...agents, ...steps];
 }
-/** The words in one box. A phone has room for the first line only. */
-function label(kind, j) {
-  const list = (l, w) => (l.length === 1 ? [l[0], ""] : [n(l.length, w), l.join(", ")]);
+/** The words in one box. */
+function label({ kind, job: j, title, more }) {
+  if (more) return [`+${more} more`, ""];
   if (kind === "start") { const brief = j.start.sub.replace(/\s*\(?\b(America\/)?(Toronto|New[ _]York|EST|EDT|ET)\b\)?/g, "").replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day( to |, | and |-)/g, "$1$2").replace(/( to | and |, |-)(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day\b/g, "$1$2").replace(/([A-Z][a-z]{2}) to (?=[A-Z][a-z]{2}\b)/g, "$1-").trim().replace(/^[a-z]/, (c) => c.toUpperCase()); return j.start.title === "On a schedule" ? [brief.replace(/ ?(\d{1,2}:\d\d [AP]M).*/, ""), brief.match(/\d{1,2}:\d\d [AP]M.*/)?.[0] ?? ""] : [j.start.title, brief]; }
-  if (kind === "read") return list([...j.after, ...j.reads.map((r) => r.name)], "source");
-  if (kind === "write") return list(j.writes.map((w) => w.name), "result");
-  if (kind === "ask") return j.queue ? [`${j.queue} waiting`, "for your answer"] : ["Your OK", "Nothing waiting"];
-  return [j.name.replaceAll("_", "_\u200b"), j.step ? (j.step.job ? "Your step" : "Planned step") : ""];
+  if (kind === "ask") return ["You approve", j.queue ? `${j.queue} waiting` : ""];
+  if (kind === "agent") return [j.name.replaceAll("_", "_\u200b"), j.step && !j.step.job ? "Planned" : j.botName];
+  return [title.replaceAll("_", "_\u200b"), kind === "from" ? "Its result" : kind === "to" ? "Carries on" : ""];
 }
 /** Every job on one map, always as wide as the screen. */
-function map(jobs, bots) {
-  const small = innerWidth <= 720, width = small ? innerWidth - 20 : Math.min(innerWidth - 64 - 2 * Math.min(40, Math.max(16, innerWidth * 0.03)), 1320);
-  const p = place(jobs, bots, small ? { width, h: 66, gap: 7, row: 20, pad: 6, top: 34 } : { width }), svg = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+function map(jobs) {
+  const small = innerWidth <= 720, width = small ? innerWidth - 12 : Math.min(innerWidth - 64 - 2 * Math.min(40, Math.max(16, innerWidth * 0.03)), 1320);
+  const p = place(jobs, small ? { width, across: 1, h: 40, gap: 13, y: 6, pad: 8, side: 13, row: 18 } : { width, across: width > 1000 ? 2 : 1, h: 46 }), svg = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
   const lines = svg("svg", { width: p.width, height: p.height, "aria-hidden": "true" });
   for (const l of p.lines) lines.append(svg("path", { d: l.d, class: l.kind }));
-  return el("div", { class: "map" + (small ? " small" : ""), style: `width:${p.width}px` }, el("div", { class: "cols m s", "aria-hidden": "true" }, COLUMNS.map((c) => el("span", { style: `left:${p.x(c)}px;width:${p.w}px` }, small && c === "ask" ? "Approve" : TITLE[c]))),
-    el("div", { class: "tree", style: `height:${p.height}px` }, p.boxes.map((b) => el("div", { class: `band b-${b.bot}`, style: `top:${b.y}px;height:${b.h}px` }, el("h2", {}, name(b.bot), el("span", { class: "m s" }, ` ${n(b.count, "job")}`)))), lines,
-      p.nodes.map(({ kind, job: j, x, y }) => {
-        const [t, sub] = label(kind, j), tone = kind === "agent" ? j.tone : kind === "ask" && j.queue ? "amber" : "";
-        return el("button", { type: "button", class: `node k-${kind} b-${j.bot}${kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, "aria-label": `${j.name}, ${TITLE[kind]}: ${t} ${sub}`, style: `left:${x}px;top:${y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(kind, j) }, icon(KIND[kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
-      })));
+  return el("div", { class: "map tree" + (small ? " tight small" : width > 1000 ? " tight" : ""), style: `width:${p.width}px;height:${p.height}px` }, p.cards.map((c) => el("div", { class: `band b-${c.job.bot}`, style: `left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px` })), lines,
+    p.nodes.map((x) => {
+      const j = x.job, [t, sub] = label(x), tone = x.kind === "agent" ? j.tone : x.kind === "ask" && j.queue ? "amber" : "";
+      return el("button", { type: "button", class: `node k-${x.kind} b-${j.bot}${x.kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, "aria-label": `${j.name}, ${TITLE[x.kind]}: ${t} ${sub}`, style: `left:${x.x}px;top:${x.y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(x.kind, j, x.more ? "" : x.title) }, icon(KIND[x.kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
+    }));
 }
 /** A sheet over the page. It closes with its button, Escape or a tap outside. */
 function sheet(title, sub, ...body) {
@@ -304,15 +302,16 @@ function sheet(title, sub, ...body) {
 }
 const leave = (to) => { $("sheet")?.close(); go(to); scrollTo(0, 0); };
 /** What is behind one box on the map. */
-function about(kind, j) {
+function about(kind, j, one = "") {
+  if (kind === "from" || kind === "to") { const o = one && flowJobs().find((k) => k.name === one); if (o) return about("agent", o); kind = kind === "from" ? "read" : "write"; }
   const jobs = flowJobs(), a = j.agent, next = el("button", { class: "btn", type: "button", onclick: () => stepForm(null, [j.name]) }, "Add a step after this");
   const others = (k, what) => jobs.filter((o) => o.name !== j.name && o[k].some((r) => r.name === what)).map((o) => o.name), also = (words, l) => l.length > 0 && el("p", { class: "m s" }, `${words} ${l.join(", ")}`);
   const list = (rows) => el("ul", { class: "things" }, rows.map((r) => el("li", {}, r)));
   const jump = (x) => { const o = jobs.find((k) => k.name === x); return o ? el("button", { class: "jump", type: "button", onclick: () => about("agent", o) }, x) : x; };
   if (kind === "start") return sheet(j.start.title, j.name, el("p", {}, j.start.sub || (j.step ? "This step is only a plan so far. Make it a job to give it a time." : "It has no schedule. It runs when you ask its bot.")), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
   if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
-  if (kind === "read") return sheet("Reads", j.name, list([...j.after.map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
-  if (kind === "write") { const on = jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab") && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next)); }
+  if (kind === "read") return sheet("Reads", j.name, list([...(one ? [] : j.after).map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.filter((r) => !one || r.name === one).map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
+  if (kind === "write") { const on = one ? [] : jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.filter((w) => !one || w.name === one).map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab" && (!one || one === w.name)) && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next)); }
   if (j.step) return sheet(j.name, `${j.botName}, step you added`, !j.step.job && el("p", { class: "note" }, "A plan. Nothing runs yet"), el("p", {}, el("span", { class: "m" }, "Uses: "), j.after.join(", ")), el("p", { class: "msg" }, j.step.what),
     el("div", { class: "bar" }, j.step.job ? el("button", { class: "btn pri", type: "button", onclick: () => { open.add("job-" + j.step.job); leave("schedules"); } }, "Open its job") : makeJob(j.step), el("button", { class: "btn", type: "button", onclick: () => stepForm(j.step) }, "Edit"), next,
       el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete ${j.name}?${j.step.job ? " Its job and schedule go too." : ""}`)) return; await api("step-remove", { id: j.step.id }); $("sheet")?.close(); await load(); say("Deleted"); }) }, "Delete")));
@@ -401,7 +400,7 @@ const V = {
     if (!used.some((b) => b.id === wf.bot)) wf.bot = "";
     return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" },
       el("select", { "aria-label": "Bot", onchange: (e) => { wf.bot = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All bots"), used.map((b) => el("option", { value: b.id, selected: wf.bot === b.id }, b.name))),
-      el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))), map(jobs.filter((j) => !wf.bot || j.bot === wf.bot), used.map((b) => b.id))];
+      el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))), el("p", { class: "key m s" }, used.filter((b) => !wf.bot || b.id === wf.bot).map((b) => el("span", {}, el("i", { class: `sq k-agent b-${b.id}` }), b.name)), el("span", {}, el("i", { class: "sq k-ask" }), "Waits for you")), map(jobs.filter((j) => !wf.bot || j.bot === wf.bot).sort((a, b) => used.findIndex((x) => x.id === a.bot) - used.findIndex((x) => x.id === b.bot)))];
   },
 
   reports() {
