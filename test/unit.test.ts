@@ -5,6 +5,7 @@ import { checkLink, fire } from "../src/bots/claude/start.ts";
 import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
+import { readPreferences, undecided } from "../src/preferences.ts";
 import { place, trees } from "../public/flow.js";
 import { findings, fromPrompt, readQueues, type Routine, scan, schedule, stuck } from "../src/scan.ts";
 
@@ -182,4 +183,11 @@ test("an agent says whether it picks up other agents' work, and that never count
   const read = (use: string, body = "") => scan(new Map([["agents/a/instructions.md", `Go. ${body}\n\n## Connections\n| App | Used for | Access |\n|---|---|---|\n| GitHub \`me/my-queue\` | ${use} | write |\n`]]), [{ id: "duet", name: "Duet" }] as any, "duet", "me/my-agents").agents[0];
   assert.deepEqual([read("Bot queue: work from other agents", "Work `bot-queues/a/`.").picks, read("Bot queue: work from other agents").flow.asks], [true, false]);
   assert.deepEqual([read("Open items").picks, read("Open items").flow.asks], [false, true]);
+});
+
+test("only undecided preferences that propose something join the queue, once", () => {
+  const log = (id: string, status: string, idea: string) => [`logs/${id}.md`, `---\nname: N\nbot: Grok Bot\nstatus: ${status}\n---\n\n## Proposed preference\n${idea}\n`] as [string, string];
+  const p = readPreferences(new Map([log("2026-01-02-01", "pending", "Do it."), log("2026-01-02-02", "approved", "Done."), log("2026-01-02-03", "pending", "None"), log("2026-01-02-04", "pending", "Queued.")]));
+  const queued = readQueues(new Map([["queues/preferences/2026-01-02-04.json", JSON.stringify({ id: "2026-01-02-04", title: "N" })]])).items;
+  assert.deepEqual(undecided(p, queued).map((i) => [i.agent, i.id, i.draft, i.sentBy]), [["preferences", "2026-01-02-01", "Do it.", "grok-bot"]]);
 });

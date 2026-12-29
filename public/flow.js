@@ -45,7 +45,8 @@ export function place(jobs, { w = 192, h = 56, x: gx = 40, y: gy = 10, below = 4
   }
   const height = Math.max(...size), ends = new Map(), starts = new Map();
   for (let d = 0; d <= last; d++) {
-    let y = (height - size[d]) / 2;
+    // From the top, so the first job is in view however tall the ones after it are.
+    let y = 0;
     for (const b of blocks.filter((b) => b.d === d)) {
       b.cols.forEach((c, i) => {
         const from = b.half && i < 2 ? y + (i ? step / 2 : 0) : y + (b.tall - (c.length * step - gy)) / 2;

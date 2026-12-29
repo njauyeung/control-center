@@ -1,6 +1,9 @@
 /** Goes with every scheduled job, so its briefing lands in the Reports tab without the owner asking for it. */
 export const REPORT = `If this run produces something the owner would sit down and read, such as a briefing, a digest or a list of findings, call save_report on the Control Center connector before log_run. Use the same id, and send the whole thing in markdown, not a summary. Skip it for a routine run with nothing to read. If you don't have save_report, carry on without it.`;
 
+/** For answers to preferences, which belong to no agent. */
+export const PREFERENCE = `An item for "preferences" is a preference a bot logged, and no channel or agent folder covers it, so do it yourself. Follow "When he answers" in AGENTS.md of the owner's my-preferences repo: approve makes "text" permanent, revise rewrites it as "note" asks, and skip deletes the entry. Work in any "note" that comes with an approval.`;
+
 /** What bots that collect their work are told. Sent with the work, so it can change without anyone pasting it again. */
 export const HOW = `You are collecting work the owner set up in their own private app, Control Center.
 
@@ -13,6 +16,8 @@ export const HOW = `You are collecting work the owner set up in their own privat
 After any change, call save_routines with your full list, so the app shows the truth.
 
 "decisions" are the owner's answers to items in your agents' queues. approve: do what that agent's instructions say happens after an approval, for that item only, using "text" word for word when it is there. If the item is already done, or its draft no longer matches "shown", don't do it, and use waiting. skip: drop it as the instructions say; the owner has already confirmed, so don't ask again. manual: the owner has already done this one himself, so record it as the instructions say and do nothing else. revise: rewrite the draft as "note" asks, leave the item open, and send nothing. After an approve, skip or manual, before you sync, save the answer in my-queue with \`python3 tools/queue_items.py decided <agent> <item> approve|skip|manual\`, adding \`--final-file\` with a file holding "text" and \`--subject\` when they are there. Then sync that agent's folder, and commit history/ along with it. After a revise, only sync.
+
+${PREFERENCE}
 
 Do each item once. When an item is finished, call log_run with agent set to its id, a status and a short plain summary: ok when it is done, failed when it isn't, waiting when you need the owner's approval. Do this for every item, even when something went wrong. If you can't make a change yourself, use failed and say what the owner should do instead.
 

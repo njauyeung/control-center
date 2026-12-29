@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id), $main = $("main"), $nav = documen
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { one: "", fit: false };
+const q = { agent: "", rag: "", from: "" }, rf = { agent: "", bot: "" }, wf = { one: "", fit: new Set() };
 /** Reports already opened, so redrawing the page doesn't fetch them again. */
 const bodies = new Map();
 
@@ -52,7 +52,7 @@ const refresh = () => el("button", { class: "btn", onclick: change("refresh", {}
 const ICON = {
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   bin: '<path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.500"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',
-  doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  shrink: '<path d="M4 10h6V4M20 10h-6V4M4 14h6v6M20 14h-6v6"/>', grow: '<path d="M4 9.500V4h5.500M20 9.500V4h-5.500M4 14.500V20h5.500M20 14.500V20h-5.500"/>', doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   heart: '<path d="M12 20S4 15 4 9.300A4.200 4.200 0 0 1 12 7a4.200 4.200 0 0 1 8 2.300C20 15 12 20 12 20z"/>', reply: '<path d="M20 11.500a7.500 7.500 0 0 1-11 6.600L4 19.500l1.400-4.600A7.500 7.500 0 1 1 20 11.500z"/>',
 };
 const icon = (k) => { const e = el("span", { class: "ic", "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`; return e; };
@@ -223,24 +223,39 @@ function paper(r, body) {
   addEventListener("afterprint", () => { document.title = was; $("paper")?.remove(); }, { once: true });
   print();
 }
-const unread = () => { const c = S.reports.filter((r) => !r.seen).length, d = S.prefs.entries.filter((e) => e.status === "pending").length; return `${c ? `${n(c, "report")} to open` : "No new reports"}${d ? `, ${n(d, "preference")} to decide` : ""}.`; };
+const unread = () => { const c = S.reports.filter((r) => !r.seen).length; return `${c ? `${n(c, "report")} to open` : "No new reports"}.`; };
 const localDay = (t) => new Date(t).toLocaleDateString("en-CA");
-/** One thing a bot logged to your preferences, and the button that makes it stick. */
+/** What an entry in your preferences says, the proposal first. */
+const entryText = (e) => { const first = (p) => /^proposed/i.test(p.title); return [...e.parts].sort((a, b) => first(b) - first(a)).map((p, at) => el("div", at || !first(p) ? {} : { class: "post" }, el("p", { class: "m s" }, p.title), md(p.text))); };
+const entryLink = (id) => S.prefsRepo && link(`https://github.com/${S.prefsRepo}/blob/main/logs/${id}.md`, "Open on GitHub");
+/** One line of the preference log. Undecided ones are answered in the queue. */
 function prefRow(e) {
-  const start = `Make entry ${e.id} permanent`, req = `${start}. In ${S.prefsRepo}, follow its AGENTS.md: add the entry's proposed preference to the matching file in preferences/, set the entry's status to approved, and commit both to main. Do this yourself; it isn't work for a channel. If it contradicts a preference already there, change nothing and ask me.`;
-  const permanent = () => {
-    const ask = S.asks.find((a) => a.note.startsWith(start)), idea = e.parts.find((p) => /^proposed/i.test(p.title))?.text ?? "";
-    if (e.status !== "pending" || !idea || /^none\b/i.test(idea)) return null;
-    if (ask && ask.status !== "failed") return el("p", { class: "s" }, dot(ask.status === "ok" ? "green" : "amber"), { queued: WAIT(), started: "Duet is adding it now", ok: "Added. It shows here after the next refresh", waiting: "Duet needs you" }[ask.status], ask.result ? `: ${ask.result}` : ".");
-    return [ask && el("p", { class: "s" }, dot("red"), `Didn’t work: ${ask.result}`), el("div", { class: "bar" }, S.hub.tested ? el("button", { class: "btn pri", onclick: change("instruct", { text: req }, "Sent to Duet") }, "Make permanent") : copy(req, "Copy request to make it permanent")), el("p", { class: "m s" }, S.hub.tested ? "Duet adds it to the preferences every bot reads." : "Paste it to any bot that can edit your preferences repo.")];
-  };
-  const first = (p) => /^proposed/i.test(p.title);
-  return lazy("log-" + e.id, cell(el("h3", {}, dot({ pending: "amber", approved: "green" }[e.status] ?? ""), e.name), el("p", { class: "m s" }, ["Preference", { pending: "to decide", approved: "permanent" }[e.status] ?? e.status, [e.bot, e.sub].filter(Boolean).join(", "), e.task].filter(Boolean).join(" · ")), e.description && el("p", { class: "s" }, e.description)),
-    () => el("div", { class: "in" }, [...e.parts].sort((a, b) => first(b) - first(a)).map((p, at) => el("div", at || !first(p) ? {} : { class: "post" }, el("p", { class: "m s" }, p.title), md(p.text))), permanent(), el("div", { class: "bar" }, link(`https://github.com/${S.prefsRepo}/blob/main/logs/${e.id}.md`, "Open on GitHub"))));
+  return lazy("log-" + e.id, cell(el("h3", {}, dot({ pending: "amber", approved: "green" }[e.status] ?? ""), e.name), el("p", { class: "m s" }, [{ pending: "Not decided", approved: "Permanent" }[e.status] ?? e.status, [e.bot, e.sub].filter(Boolean).join(", "), e.task].filter(Boolean).join(" · ")), e.description && el("p", { class: "s" }, e.description)),
+    () => el("div", { class: "in" }, entryText(e), el("div", { class: "bar" }, S.queue.some((i) => i.agent === "preferences" && i.id === e.id) && el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: "preferences", from: "", rag: "" }); open.add("q-preferences"); go("queue"); scrollTo(0, 0); } }, "Decide in the queue"), entryLink(e.id))));
+}
+/** A preference to decide: what it says, who logged it, and room for a comment. */
+function prefCard(i) {
+  const e = S.prefs.entries.find((x) => x.id === i.id), key = `${i.agent}/${i.id}`, w = i.words, note = el("textarea", { rows: "2", "aria-label": `Comment on ${i.title}`, placeholder: "Add a comment (optional)" });
+  note.value = edits.get(key)?.note ?? "";
+  const send = (action, done) => i.can && act(async () => {
+    const text = note.value.trim();
+    if (action === "revise" && !text) { note.focus(); throw Error("Write your comment first."); }
+    if (action === "skip" && !confirm(`${i.title}\n\n${w.skipSure}`)) return;
+    try { await api("decide", { agent: i.agent, id: i.id, action, text: i.draft, note: text }); edits.delete(key); } finally { await load(); }
+    say(done);
+  });
+  const only = tap("send", "Send comment only", send("revise", "Comment sent")), lit = () => (only.hidden = !note.value.trim());
+  note.addEventListener("input", () => { edits.set(key, { note: note.value }); lit(); }); lit();
+  return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, el("h3", {}, dot(i.rag), i.title), el("p", { class: "m s" }, [`Sent by ${e ? [e.bot, e.sub].filter(Boolean).join(", ") : name(i.sentBy)}`, day(i.added + "T12:00")].join(" · "))),
+    el("div", { class: "acts" }, tap("check", "Make permanent", send("approve", `Sent to ${whose(i)}`), "yes"), tap("bin", "Delete", send("skip", "Deleted")))),
+    i.answer && el("p", { class: "note" }, `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[i.answer.status]}: ${i.answer.result}`),
+    e?.description && el("p", {}, e.description), el("div", { class: "post" }, el("p", { class: "m s" }, "Proposed preference"), md(i.draft)),
+    el("div", { class: "edit" }, note, el("div", { class: "foot end" }, only)),
+    e && lazy("why-" + i.id, el("h3", { class: "m s" }, "Why this came up"), () => el("div", { class: "in" }, entryText({ ...e, parts: e.parts.filter((p) => !/^proposed/i.test(p.title)) }), el("div", { class: "bar" }, entryLink(e.id)))));
 }
 /** One report. Its text is fetched the first time it is opened. */
 function reportRow(r) {
-  const mark = dot(r.seen ? "" : "new"), sub = el("p", { class: "m s" }, [!r.seen && "New", "Report", r.agent, name(r.bot), new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · "));
+  const mark = dot(r.seen ? "" : "new"), sub = el("p", { class: "m s" }, [!r.seen && "New", r.agent, name(r.bot), new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · "));
   return lazy("report-" + r.id, cell(el("h3", {}, mark, r.title), sub), () => {
     const box = el("div", { class: "in" }, el("p", { class: "m s" }, "Loading…"));
     const show = (body) => box.replaceChildren(el("div", { class: "read" }, md(body)), el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => paper(r, body) }, "Print or save PDF"), copy(body, "Copy"), el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete “${r.title}”? It can’t be brought back.`)) return; await api("report-remove", { id: r.id }); await load(); say("Deleted"); }) }, "Delete")), taskPart(r));
@@ -306,7 +321,7 @@ function map(jobs) {
     return el("button", { type: "button", class: `node k-${x.kind}${x.kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, title: [t, sub].filter(Boolean).join("\n"), "aria-label": `${j.name}, ${TITLE[x.kind]}: ${t} ${sub}`, style: `left:${x.x}px;top:${x.y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(x.kind, j, x.path ?? x.title) }, icon(KIND[x.kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
   }));
   // Shrinking keeps the whole shape in view. Boxes still open in full.
-  if (wf.fit) tree.style.zoom = String(Math.min(1, (Math.min(innerWidth - (small ? 62 : 200), 1284)) / p.width));
+  if (wf.fit.has(jobs[0].name)) tree.style.zoom = String(Math.min(1, (Math.min(innerWidth - (small ? 62 : 200), 1284)) / p.width));
   const flow = el("div", { class: "flow", tabindex: "0", role: "group", "aria-label": `${jobs.map((j) => j.name).join(", ")}: workflow map` }, tree);
   // With a mouse, drag the background to move around.
   flow.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button || e.target.closest(".node")) return; const x = e.clientX, at = flow.scrollLeft, move = (m) => { flow.scrollLeft = at - (m.clientX - x); }; flow.classList.add("held"); addEventListener("pointermove", move); addEventListener("pointerup", () => { flow.classList.remove("held"); removeEventListener("pointermove", move); }, { once: true }); });
@@ -330,7 +345,7 @@ function about(kind, j, one = "") {
   if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
   if (kind === "file") { const f = j.files.find((x) => x.path === one), rest = jobs.filter((o) => o.name !== j.name && o.files.some((x) => x.path === f.path)).map((o) => o.name); return sheet(f.name, `Read by ${j.name}`, el("p", {}, f.use), el("p", { class: "m s" }, f.path), also("Also read by", rest), !f.lost && S.repo && el("div", { class: "bar" }, link(`https://github.com/${S.repo}/blob/main/${f.path}`, "Open on GitHub"))); }
   if (kind === "read") return sheet("Reads", j.name, list([...(one ? [] : j.after).map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.filter((r) => !one || r.name === one).map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
-  if (kind === "write") { const on = one ? [] : jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.filter((w) => !one || w.name === one).map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab" && (!one || one === w.name)) && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next)); }
+  if (kind === "write") { const on = one ? [] : jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.filter((w) => !one || w.name === one).map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab" && (!one || one === w.name)) && el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(rf, { agent: "", bot: "" }); leave("reports"); } }, "Open reports"), next)); }
   if (j.step) return sheet(j.name, `${j.botName}, step you added`, !j.step.job && el("p", { class: "note" }, "A plan. Nothing runs yet"), el("p", {}, el("span", { class: "m" }, "Uses: "), j.after.join(", ")), el("p", { class: "msg" }, j.step.what),
     el("div", { class: "bar" }, j.step.job ? el("button", { class: "btn pri", type: "button", onclick: () => { open.add("job-" + j.step.job); leave("schedules"); } }, "Open its job") : makeJob(j.step), el("button", { class: "btn", type: "button", onclick: () => stepForm(j.step) }, "Edit"), next,
       el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete ${j.name}?${j.step.job ? " Its job and schedule go too." : ""}`)) return; await api("step-remove", { id: j.step.id }); $("sheet")?.close(); await load(); say("Deleted"); }) }, "Delete")));
@@ -359,7 +374,7 @@ function stepForm(s = null, from = []) {
   sheet(s ? `Edit ${s.name}` : "Add a step", "It joins the work of other agents into one new job.", f);
 }
 /** One part of the queue. Its colour and icon say who it waits for. */
-const lane = (id, kind, ic, title, count, sub, ...kids) => el("section", { id, class: `box lane k-${kind}` }, el("header", {}, icon(ic), el("div", {}, el("h2", {}, title), el("p", { class: "m s" }, sub)), el("b", { class: "count" }, count.toLocaleString())), kids);
+const lane = (id, kind, ic, title, count, ...kids) => el("section", { id, class: `box lane k-${kind}` }, el("header", {}, icon(ic), el("div", {}, el("h2", {}, title)), el("b", { class: "count" }, count.toLocaleString())), kids);
 /** Everything a bot has sent you to decide. */
 function forYou() {
   const box = el("div"), draw = () => {
@@ -368,13 +383,13 @@ function forYou() {
     box.replaceChildren(...[...by].map(([a, l]) => {
       const red = l.filter((i) => i.rag === "red").length, from = new Set(l.map((i) => i.sentBy).filter(Boolean)), off = l.some((i) => !i.can);
       return lazy("q-" + a, cell(el("h3", {}, dot(red ? "red" : l.some((i) => i.rag === "amber") ? "amber" : "green"), a), el("p", { class: "m s" }, [n(l.length, "item"), red && `${red} urgent`, from.size === 1 && `sent by ${name([...from][0])}`].filter(Boolean).join(", "))),
-        () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(card)));
+        () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(a === "preferences" ? prefCard : card)));
     }), ...(hit.length ? [] : [cell(el("p", { class: "m" }, waiting().length ? "Nothing matches these filters." : "Nothing is waiting for you."))]));
   };
   const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; if (k === "agent" && q.agent) open.add("q-" + q.agent); draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
   const all = (k) => [...new Set(S.queue.map((i) => i[k]).filter(Boolean))].sort();
   draw();
-  return lane("for-you", "ask", "hand", "Human approval", waiting().length, "A bot asked. You decide.", el("div", { class: "bar picks" },
+  return lane("for-you", "ask", "hand", "Human Approval", waiting().length, el("div", { class: "bar picks" },
     pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box);
 }
 const agent = (a) => S.agents.find((x) => x.name === a);
@@ -388,11 +403,11 @@ function botToBot() {
       el("div", { class: "in" }, el("p", {}, t.action), t.notes && md(t.notes), !t.started && a && !a.picks && el("p", { class: "note" }, `${t.to} isn’t set up to pick up work from other bots yet. Its instructions need a “Bot queue” section.`), web(t.link) && el("div", { class: "bar" }, link(t.link, "Open link"))));
   };
   const list = [...S.tasks].sort((a, b) => !!b.started - !!a.started);
-  return lane("bot-to-bot", "agent", "bot", "Bot to bot", list.length, "A bot asked. Another bot does it, so you don’t need to act.", list.length ? list.map(row) : cell(el("p", { class: "m" }, "No bot has left work for another.")));
+  return lane("bot-to-bot", "agent", "bot", "Bot To Bot", list.length, list.length ? list.map(row) : cell(el("p", { class: "m" }, "No bot has left work for another.")));
 }
 /** What you have answered and a bot hasn't finished yet. */
 function pending() {
-  return lane("pending", "start", "clock", "Pending", S.pending.length, "You answered. Each one leaves when its bot reports it done.", S.pending.length ? S.pending.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
+  return lane("pending", "start", "clock", "Pending", S.pending.length, S.pending.length ? S.pending.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
     d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back"))) : cell(el("p", { class: "m" }, "Nothing is pending.")));
 }
 /** Both logs together: what you decided, and what bots did for each other. */
@@ -400,8 +415,8 @@ function finished() {
   const TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "not actioned": "", "couldn't do": "red" };
   const row = (r) => cell(el("h3", {}, dot(TONE[r.outcome] ?? "amber"), S.queueRepo ? out(`https://github.com/${S.queueRepo}/blob/main/${r.file}`, r.title) : r.title),
     r.to ? route(r.from, r.sentBy, r.to, r.by) : el("p", { class: "s" }, r.from, r.sentBy && el("span", { class: "m" }, ` ${name(r.sentBy)}`)), r.result && el("p", { class: "s" }, r.result), el("p", { class: "m s" }, `${r.outcome[0]?.toUpperCase() ?? ""}${r.outcome.slice(1)} · ${day(r.day + "T12:00")}`));
-  const log = (id, title, sub, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? `${sub} Newest ${l.length}.` : "Nothing yet.")), () => el("div", {}, l.map(row)));
-  return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, "The newest from both logs.", log("log-you", "Human approval", "Asked by a bot, answered by you.", S.decided), log("log-bots", "Bot to bot", "Asked by a bot, done by another.", S.done));
+  const log = (id, title, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? n(l.length, "item") : "Nothing yet")), () => el("div", {}, l.map(row)));
+  return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, log("log-you", "Human Approval", S.decided), log("log-bots", "Bot To Bot", S.done));
 }
 const V = {
   overview() {
@@ -446,29 +461,25 @@ const V = {
     if (!jobs.length) return [head("Workflows", "Connect your agents repo in Settings to see how your jobs run.")];
     if (!jobs.some((j) => j.name === wf.one)) wf.one = "";
     const shown = all.filter((g) => !wf.one || g.some((j) => j.name === wf.one));
-    return [head("Workflows", "Each job from start to finish. Tap a box to see what is behind it.", el("div", { class: "tools" }, el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))),
-      el("div", { class: "bar picks chips" }, el("select", { "aria-label": "Workflow", onchange: (e) => { wf.one = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All workflows"), jobs.map((j) => j.name).sort().map((x) => el("option", { value: x, selected: wf.one === x }, x))),
-        el("button", { class: "chip", "aria-pressed": String(wf.fit), onclick: () => { wf.fit = !wf.fit; go("workflows"); } }, "Fit to screen")),
-      el("p", { class: "key m s" }, [["start", "Starts it"], ["read", "App or repo it reads"], ["file", "Document it reads"], ["agent", "Agent"], ["ask", "Needs your approval"], ["write", "Where it goes"]].map(([k, t]) => el("span", {}, el("i", { class: "sq k-" + k }), t))),
-      ...shown.map((g) => panel("w-" + g[0].name, g.map((j) => j.name).join(", "), [g.length > 1 && "These pick up where another one stops", n(g.reduce((t, j) => t + j.files.length, 0), "document"), g.some((j) => j.asks) ? "needs your approval" : "no approval needed"].filter(Boolean).join(" · "), map(g)))];
+    return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" }, refresh(), el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))),
+      el("div", { class: "bar picks chips" }, el("select", { "aria-label": "Workflow", onchange: (e) => { wf.one = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All workflows"), jobs.map((j) => j.name).sort().map((x) => el("option", { value: x, selected: wf.one === x }, x)))),
+      el("p", { class: "key m s" }, [["start", "Start"], ["read", "Read Location"], ["file", "Document"], ["agent", "Agent"], ["ask", "Approval"], ["write", "Output"]].map(([k, t]) => el("span", {}, el("i", { class: "sq k-" + k }), t))),
+      ...shown.map((g) => {
+        const id = g[0].name, fit = wf.fit.has(id), title = g.map((j) => j.name).join(", ");
+        return el("section", { id: "w-" + id, class: "box" }, el("header", { class: "titled" }, el("h2", {}, title), tap(fit ? "grow" : "shrink", fit ? "Full size" : "Fit to screen", () => { fit ? wf.fit.delete(id) : wf.fit.add(id); go("workflows"); })), map(g));
+      })];
   },
 
   reports() {
-    const box = el("div"), P = S.prefs, undecided = P.entries.filter((e) => e.status === "pending").length;
-    const all = [...S.reports.map((r) => ({ kind: "report", day: localDay(r.at), at: r.at, bot: name(r.bot), row: () => reportRow(r) })), ...P.entries.map((e) => ({ kind: e.status === "pending" ? "decide" : "pref", day: e.id.slice(0, 10), at: e.id, bot: e.bot, row: () => prefRow(e) }))]
-      .sort((a, b) => b.day.localeCompare(a.day) || (a.kind !== "report") - (b.kind !== "report") || b.at.localeCompare(a.at));
-    const draw = () => {
-      const hit = all.filter((x) => (!rf.bot || x.bot === rf.bot) && (!rf.kind || x.kind === rf.kind || (rf.kind === "prefs" && x.kind !== "report"))), days = new Map();
-      for (const x of hit) days.set(x.day, [...(days.get(x.day) ?? []), x]);
-      box.replaceChildren(...(hit.length ? [] : [panel("none", "Nothing here yet", "", cell(el("p", {}, "To add one now, tell any connected bot “Save that to my Control Center reports” or “Log that to my preferences.”")))]), ...[...days].map(([d, l]) => panel("", day(d + "T12:00"), "", l.map((x) => x.row()))));
+    const box = el("div"), uses = (k) => [...new Set(S.reports.map((r) => r[k]))].sort(), draw = () => {
+      const days = new Map();
+      for (const r of S.reports) if ((!rf.agent || r.agent === rf.agent) && (!rf.bot || r.bot === rf.bot)) days.set(localDay(r.at), [...(days.get(localDay(r.at)) ?? []), r]);
+      box.replaceChildren(...(days.size ? [] : [panel("none", "Nothing here yet", "", cell(el("p", {}, "To add one now, tell any connected bot “Save that to my Control Center reports.”")))]), ...[...days].map(([d, l]) => panel("", day(d + "T12:00"), "", l.map(reportRow))));
     };
-    const kinds = [["", "Everything"], ["report", "Reports"], ["prefs", "Preferences"], ["decide", "To decide"]], bots = [...new Set(all.map((x) => x.bot).filter(Boolean))].sort();
-    if (!bots.includes(rf.bot)) rf.bot = "";
+    const pick = (k, all, show) => { if (!uses(k).includes(rf[k])) rf[k] = ""; return el("select", { "aria-label": all, onchange: (e) => { rf[k] = e.target.value; draw(); } }, el("option", { value: "" }, all), uses(k).map((v) => el("option", { value: v, selected: rf[k] === v }, show(v)))); };
+    const picks = el("div", { class: "bar picks pair" }, pick("agent", "All agents", (v) => v), pick("bot", "All bots", name));
     draw();
-    return [head("Reports and Preferences", el("span", { id: "unread" }, unread()), refresh()),
-      el("div", { class: "bar picks chips" }, kinds.map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(rf.kind === k), onclick: () => { rf.kind = k; go("reports"); } }, k === "decide" && undecided ? `${t} (${undecided})` : t)),
-        el("select", { "aria-label": "Bot", onchange: (e) => { rf.bot = e.target.value; draw(); } }, el("option", { value: "" }, "All bots"), bots.map((b) => el("option", { value: b, selected: rf.bot === b }, b)))), box,
-      S.prefsRepo && panel("permanent", "What every bot follows", "Preferences you’ve made permanent.", P.rules.length ? P.rules.map((r) => fold("rule-" + r.name, cell(el("h3", {}, r.title)), el("div", { class: "in" }, md(r.text)))) : cell(el("p", { class: "m" }, "Nothing yet. Entries you make permanent show here.")))];
+    return [head("Reports", el("span", { id: "unread" }, unread()), refresh()), picks, box];
   },
 
   settings() {
@@ -537,6 +548,9 @@ const V = {
         S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), refresh())],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
+      S.prefsRepo && box("prefs", "Preferences", "What every bot follows. New ones wait for you in the queue.",
+        S.prefs.rules.length ? S.prefs.rules.map((x) => fold("rule-" + x.name, line(x.title), el("div", { class: "in" }, md(x.text)))) : line("Nothing permanent yet"),
+        lazy("pref-log", line("Everything logged", n(S.prefs.entries.length, "entry").replace("entrys", "entries")), () => el("div", {}, S.prefs.entries.map(prefRow)))),
       box("connector", "Connector", "One address for every bot. They use it to collect work and report back.",
         line("Address", mcp, copy(mcp, "Copy address")), line("Sign-in", "Your Control Center password, or a key for bots that need one"), line("Last used", S.bridged ? when(S.bridged) : "Never", link("https://claude.ai/customize/connectors", "Open in Claude"))),
       box("alerts", "Notifications", "", phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "line flip" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
@@ -566,7 +580,7 @@ function phonePart() {
 // Shell
 function go(to) {
   // Older addresses, from before these pages were renamed or joined.
-  to = { agents: "workflows", preferences: "reports" }[to] ?? to;
+  to = { agents: "workflows", preferences: "queue" }[to] ?? to;
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;

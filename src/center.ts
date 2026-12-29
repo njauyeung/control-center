@@ -6,8 +6,8 @@ import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
-import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck } from "./scan.ts";
-import { type Preferences, readPreferences } from "./preferences.ts";
+import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item } from "./scan.ts";
+import { type Preferences, PREFS, readPreferences, undecided } from "./preferences.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -182,6 +182,7 @@ export class Center extends DurableObject<Env> {
   }
   private async readRepo(repo: string, token: string) {
     const q = this.get<Queues>("queues"), found = scan(await this.download(repo, token), this.bots(), FALLBACK_BOT, repo), next = q ? withQueues(found, q) : found;
+    next.queue.push(...undecided(this.get<Preferences>("prefs"), next.queue));
     if (!next.agents.length) throw new UserError(`${repo} has no agents/<name>/instructions.md files, so there is nothing to show.`);
     const before = this.get<Scan>("scan");
     this.set("scan", next);
@@ -569,12 +570,17 @@ export class Center extends DurableObject<Env> {
     if (!channel) throw new UserError("Duet looks after that one itself, so it can't be changed from here.");
     if (!this.one("select 1 from channels where name in (?, ?) and tested is not null", channel, HUB)) throw new UserError("Set up Duet in Settings first.");
   }
+  /** Who carries out an answer. A preference goes back to the bot that logged it. Claude can't be handed answers, so Duet does those. */
+  private doer(i: Item, s: Scan): string {
+    if (i.agent !== PREFS) return i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
+    return this.bots().find((b) => b.id === i.sentBy && b.tested && !["claude", "duet"].includes(b.id))?.id ?? "duet";
+  }
   /** Each open item with the owner's latest answer. Finished ones drop out before the bot has tidied its queue. */
   private answered(s: Scan) {
     const last = new Map(this.sql("select * from decisions where item <> '' order by at").map((d) => [`${d.agent}/${d.item}`, d])), week = new Date(Date.now() - 7 * 864e5).toISOString();
     const channels = new Map(this.channels(s).map((c) => [c.name, c])), bots = new Map(this.bots().map((b) => [b.id, b])), hub = !!this.ear(HUB).tested;
     return s.queue.flatMap((i) => {
-      const d = last.get(`${i.agent}/${i.id}`), bot = i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
+      const d = last.get(`${i.agent}/${i.id}`), bot = this.doer(i, s);
       if (d?.status === "ok" && d.action !== "revise" && d.at > week) return [];
       const can = bot === "duet" ? hub || !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
       return [{ ...i, bot, can, words: WORDS[i.agent] ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
@@ -589,7 +595,7 @@ export class Center extends DurableObject<Env> {
   }
   async decide(d: Row): Promise<Result<null>> {
     return this.wrap(async () => {
-      const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i?.bot || s.agents.find((a) => a.name === d.agent)?.bot, action = String(d.action), note = String(d.note ?? "").trim();
+      const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i && this.doer(i, s), action = String(d.action), note = String(d.note ?? "").trim();
       if (!i) throw new UserError("That item is gone from the queue. Refresh the page.");
       if (!bot || bot === "claude") throw new UserError("Nothing is set up to act on that item yet.");
       if (!["approve", "skip", "revise", ...(WORDS[i.agent]?.manual ? ["manual"] : [])].includes(action)) throw new UserError("Pick approve, skip or ask for changes.");

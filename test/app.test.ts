@@ -95,6 +95,9 @@ test("reads the preference log, newest first", async () => {
   assert.deepEqual(prefs.entries.map((e: any) => [e.id, e.bot, e.sub, e.status]), [["2026-01-02-10", "Grok Bot", "Ann", "approved"], ["2026-01-02-01", "Muse", "", "pending"]]);
   assert.deepEqual(prefs.entries[1].parts[1], { title: "Proposed preference", text: "Use one line." });
   assert.deepEqual(prefs.rules, [{ name: "saving-files.md", title: "Saving files", text: "- Sort by topic." }]);
+  // An undecided entry waits in the queue even when no bot has added it to the queue repo. A decided one doesn't.
+  const waits = (await state()).queue.filter((i: any) => i.agent === "preferences");
+  assert.deepEqual(waits.map((i: any) => [i.id, i.title, i.draft, i.sentBy, i.bot]), [["2026-01-02-01", "Shorter", "Use one line.", "muse", "duet"]]);
 });
 
 test("Claude connects, and must reach every model before use", async () => {

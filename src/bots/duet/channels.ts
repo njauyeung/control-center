@@ -1,3 +1,5 @@
+import { PREFERENCE } from "../shared.ts";
+
 /**
  * Duet has one listener, its main channel, Everything. It passes each request to the channel that does the work, the
  * same way a main Grok bot passes work to the others. A channel can also listen for itself.
@@ -48,6 +50,8 @@ export const HOW_HUB = `You are the dispatcher. Don't do the work yourself when 
 5. Call wait_for_work again with channel "${HUB}" as soon as everything is passed on. Don't wait for the channels to finish.
 
 An item with decision "test" is for you, not a channel.
+
+${PREFERENCE}
 
 Rules
 

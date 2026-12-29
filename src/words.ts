@@ -14,6 +14,7 @@ export const WORDS: Record<string, Words> = {
   "x-comments": { how: "copy", approve: "Copied and approved", skip: "Deleted", means: "Copying a reply approves it and saves your wording. Paste it on X yourself." },
   "x-ideas": { how: "check", approve: "Sent to x-posts", skip: "Skipped", means: "The check mark sends the idea to x-posts to draft. Nothing is posted." },
   "x-posts": { how: "send", approve: "Approved to post", skip: "Skipped", means: "The arrow posts this exact text on X.", sure: "Post this exact text on X?" },
+  preferences: { how: "check", approve: "Made permanent", skip: "Deleted", means: "The check mark makes it permanent for every bot. Add a comment to change it first, or send only the comment to get it rewritten.", skipSure: "Delete this preference? Its entry in your preferences goes too." },
   jobs: {
     how: "check", approve: "Apply for me", manual: "Applied myself", skip: "Deleted",
     means: "The check mark applies for you, the pencil means you applied yourself, and the X deletes it.",

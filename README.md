@@ -6,7 +6,7 @@ One private web app for every AI bot you run. See what they are doing, switch sc
 - **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
 - **Queue:** everything waiting for you, as cards you can edit, approve or delete. Work bots leave for each other, answers still pending and finished work each have their own box. Answers move to Pending until the bot that made the item reports back
 - **Workflows:** every job drawn from start to finish: what starts it, each app and document it reads, the agent, your approval, and where its work ends up. Jobs that feed each other are joined. Add a step that joins the work of several agents, and make it a job when you're ready
-- **Reports and Preferences:** the briefings your bots save, and what they logged to your preferences, on one timeline
+- **Reports:** the briefings your bots save, by day
 - **Settings:** your bots, repos and notifications
 
 It runs on Cloudflare and fits the free plan for one person.
@@ -51,7 +51,7 @@ Your GitHub token needs read access to both repos.
 
 ## Your preferences repo
 
-Optional. If your bots log corrections and decisions to a repo, the Reports and Preferences tab shows them. It reads `logs/YYYY-MM-DD-NN.md` for entries and `preferences/*.md` for what bots now follow. Name it `my-preferences` next to your agents repo, or choose another in Settings.
+Optional. If your bots log corrections and decisions to a repo, each new one waits in your queue to be made permanent, commented on or deleted, and Settings shows the rest. An undecided entry shows even when no bot has added it to the queue repo. It reads `logs/YYYY-MM-DD-NN.md` for entries and `preferences/*.md` for what bots now follow. Name it `my-preferences` next to your agents repo, or choose another in Settings.
 
 ## Backup
 
