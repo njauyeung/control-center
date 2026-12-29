@@ -1,61 +1,52 @@
 /**
- * Works out the workflow map: which jobs belong to one tree, and where every box and line goes. It only does sums, so it
- * can be tested without a page.
+ * Works out the workflow map: one picture with every job on it. It only does sums, so it can be tested without a page.
  *
- * A job reads left to right: what starts it and what it reads, the agent, your approval, then where its work ends up.
- * A job that carries on from another sits to its right.
+ * Each job is one row of same-size boxes: what starts it, what it reads, the agent, your approval, its results. Jobs are
+ * boxed by bot. A job that carries on from another gets a line from that job's results to what it reads.
  */
-export function trees(jobs) {
-  const at = new Map(jobs.map((j) => [j.name, j])), up = new Map(jobs.map((j) => [j.name, j.name]));
-  const top = (n) => { while (up.get(n) !== n) n = up.get(n); return n; };
-  for (const j of jobs) for (const a of j.after) if (at.has(a)) up.set(top(a), top(j.name));
-  const groups = new Map();
-  for (const j of jobs) { const t = top(j.name); groups.set(t, [...(groups.get(t) ?? []), j]); }
-  return [...groups.values()];
+export const COLUMNS = ["start", "read", "agent", "ask", "write"];
+
+/** Jobs that feed each other sit together, in the order the work happens. */
+function inOrder(jobs) {
+  const at = new Map(jobs.map((j) => [j.name, j])), done = new Set(), out = [], linked = new Set(jobs.flatMap((j) => j.after.filter((a) => at.has(a)).flatMap((a) => [a, j.name])));
+  const add = (j) => {
+    if (done.has(j.name)) return;
+    done.add(j.name);
+    for (const a of j.after) if (at.has(a)) add(at.get(a));
+    out.push(j);
+    for (const k of jobs) if (k.after.includes(j.name) && k.after.every((a) => !at.has(a) || done.has(a))) add(k);
+  };
+  for (const j of jobs) if (linked.has(j.name)) add(j);
+  for (const j of jobs) add(j);
+  return out;
 }
 
-export function place(jobs, { w = 194, h = 56, x: gx = 42, y: gy = 10 } = {}) {
-  const at = new Map(jobs.map((j) => [j.name, j])), nodes = [], edges = [], deep = new Map();
-  const depth = (n, seen = new Set()) => {
-    if (deep.has(n)) return deep.get(n);
-    if (seen.has(n)) return 0;
-    seen.add(n);
-    const before = at.get(n).after.filter((a) => at.has(a) && a !== n), d = before.length ? 1 + Math.max(...before.map((a) => depth(a, seen))) : 0;
-    deep.set(n, d); return d;
-  };
-  const blocks = jobs.map((j) => {
-    const ins = [{ kind: "start", title: j.start.title, sub: j.start.sub }, ...j.after.map((a) => ({ kind: "from", title: a, sub: at.has(a) ? "" : "Not found", from: a })), ...j.reads.map((r) => ({ kind: "read", title: r.name, sub: r.use }))];
-    const free = j.writes.filter((o) => !o.asks), held = j.writes.filter((o) => o.asks), next = jobs.filter((k) => k !== j && k.after.includes(j.name));
-    // Passed-on work waits for you only when everything else this job makes does too.
-    const wait = held.length > 0 && !free.length, to = next.map((k) => ({ kind: "to", title: k.name, sub: "", to: k.name, asks: wait }));
-    const outs = [...free.map((o) => ({ kind: "write", title: o.name, sub: o.use })), ...to.filter((o) => !o.asks), ...held.map((o) => ({ kind: "write", title: o.name, sub: o.use, asks: true })), ...to.filter((o) => o.asks)];
-    const cols = [ins, [{ kind: j.step ? "step" : "agent", title: j.name, sub: j.botName }], ...(j.asks ? [[{ kind: "ask", title: "You approve", sub: j.queue ? `${j.queue} waiting` : "Nothing waiting" }]] : []), ...(outs.length ? [outs] : [])];
-    return { j, ins, outs, cols, d: depth(j.name), tall: Math.max(...cols.map((c) => c.length)) * (h + gy) - gy };
-  });
-  // Every depth starts to the right of the widest job before it.
-  const last = Math.max(...blocks.map((b) => b.d)), left = [], size = [];
-  for (let d = 0, x = 0; d <= last; d++) {
-    const here = blocks.filter((b) => b.d === d), gap = 34;
-    left[d] = x; size[d] = here.reduce((t, b) => t + b.tall + gap, -gap);
-    x += Math.max(0, ...here.map((b) => b.cols.length)) * (w + gx);
-  }
-  const height = Math.max(...size), mid = (n) => n.y + h / 2, ends = new Map(), starts = new Map();
-  for (let d = 0; d <= last; d++) {
-    let y = 0;
-    for (const b of blocks.filter((b) => b.d === d)) {
-      b.cols.forEach((c, i) => { const tall = c.length * (h + gy) - gy; c.forEach((n, k) => { Object.assign(n, { job: b.j.name, x: left[d] + i * (w + gx), y: y + (b.tall - tall) / 2 + k * (h + gy) }); nodes.push(n); }); });
-      const me = b.cols[1][0], ask = b.j.asks && b.cols[2][0], held = b.outs.filter((o) => o.asks);
-      // Your approval sits level with what it lets through, so other lines pass it by.
-      if (ask && held.length && held.length < b.outs.length) ask.y = (held[0].y + held.at(-1).y) / 2;
-      for (const n of b.ins) edges.push([n, me]);
-      if (ask) edges.push([me, ask]);
-      for (const o of b.outs) edges.push([o.asks && ask ? ask : me, o]);
-      for (const n of b.ins) if (n.from) starts.set(`${n.from}>${b.j.name}`, n);
-      for (const o of b.outs) if (o.to) ends.set(`${b.j.name}>${o.to}`, o);
-      y += b.tall + 34;
+export function place(jobs, bots, { width, h = 56, gap = 34, row = 20, pad = 14, top = 38 }) {
+  const lane = 6, sources = [...new Set(jobs.flatMap((j) => j.after))].filter((a) => jobs.some((j) => j.name === a)), gutter = pad + Math.max(1, sources.length) * lane;
+  const w = Math.floor((width - pad - gutter - gap * 4) / 5), x = (c) => pad + COLUMNS.indexOf(c) * (w + gap), nodes = [], boxes = [], lines = [], at = new Map();
+  let y = 0;
+  for (const bot of bots) {
+    const mine = inOrder(jobs.filter((j) => j.bot === bot));
+    if (!mine.length) continue;
+    const from = y;
+    y += top;
+    for (const j of mine) {
+      const has = { start: true, read: j.reads.length + j.after.length > 0, agent: true, ask: j.asks, write: j.writes.length > 0 }, here = COLUMNS.filter((c) => has[c]), m = y + h / 2;
+      for (const c of here) nodes.push({ kind: c, job: j, x: x(c), y });
+      // Results that don't need you go round your approval, not through it.
+      const free = has.ask && has.write && j.writes.some((o) => !o.asks), held = j.writes.some((o) => o.asks);
+      here.slice(1).forEach((c, i) => { const a = here[i]; if (!(a === "ask" && !held)) lines.push({ kind: a === "ask" || c === "ask" ? "asks" : "", d: `M${x(a) + w} ${m}H${x(c)}` }); });
+      if (free) { const b = y + h + 6, x1 = x("agent") + w / 2, x2 = x("write") + w / 2; lines.push({ kind: "", d: `M${x1} ${y + h}V${b - 4}q0 4 4 4H${x2 - 4}q4 0 4 -4V${y + h}` }); }
+      at.set(j.name, y);
+      y += h + row;
     }
+    boxes.push({ bot, count: mine.length, x: 0, y: from, w: width, h: y - row + pad - from });
+    y += pad;
   }
-  for (const [k, o] of ends) if (starts.has(k)) edges.push([o, starts.get(k)]);
-  return { nodes, w, h, width: Math.max(...nodes.map((n) => n.x)) + w, height,
-    edges: edges.map(([a, b]) => { const x1 = a.x + w, y1 = mid(a), x2 = b.x, y2 = mid(b), c = Math.max(18, (x2 - x1) / 2); return { d: `M${x1} ${y1}C${x1 + c} ${y1} ${x2 - c} ${y2} ${x2} ${y2}`, asks: a.kind === "ask" || b.kind === "ask", join: a.kind === "to" }; }) };
+  // Links run down the right-hand edge and along the space above the row they feed, so they never cross a box.
+  for (const j of jobs) j.after.filter((a) => at.has(a)).forEach((a) => {
+    const n = sources.indexOf(a), side = x("write") + w + 7 + n * lane, y1 = at.get(a) + h / 2, over = at.get(j.name) - 6, end = x("read") + w / 2, dir = over > y1 ? 1 : -1, last = jobs.find((k) => k.name === a).writes.length ? "write" : "agent";
+    lines.push({ kind: "join", d: `M${x(last) + w} ${y1}H${side - 5}q5 0 5 ${5 * dir}V${over - 5 * dir}q0 ${5 * dir} -5 ${5 * dir}H${end + 4}q-4 0 -4 4V${at.get(j.name)}` });
+  });
+  return { nodes, boxes, lines, w, h, x, width, height: Math.max(0, y - pad) };
 }

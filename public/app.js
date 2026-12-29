@@ -1,9 +1,9 @@
-import { place, trees } from "./flow.js";
+import { COLUMNS, place } from "./flow.js";
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "", fit: false };
+const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "" };
 /** Reports already opened, so redrawing the page doesn't fetch them again. */
 const bodies = new Map();
 
@@ -261,7 +261,7 @@ function taskPart(r) {
     sent.map((a) => el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[a.status] ?? "amber"), a.note.split("The task: ")[1] ?? "", el("span", { class: "m" }, ` ${{ queued: WAIT(), started: "Duet is adding it now", ok: "Added", failed: "Didn’t work", waiting: "Duet needs you" }[a.status]}${a.result ? `: ${a.result}` : ""}`)))));
 }
 // The workflow map
-const KIND = { start: "clock", from: "link", read: "inn", agent: "bot", step: "bot", ask: "hand", write: "outt", to: "link" };
+const KIND = { start: "clock", read: "inn", agent: "bot", ask: "hand", write: "outt" }, TITLE = { start: "Starts", read: "Reads", agent: "Agent", ask: "You approve", write: "Results" };
 /** Everything the map draws: your agents, plus the steps you added. */
 function flowJobs() {
   const agents = S.agents.map((a) => {
@@ -269,23 +269,32 @@ function flowJobs() {
     const r = [...S.routines, ...S.noted].find((x) => x.bot === a.bot && (x.channel === a.name || x.name === a.name || titles.includes(x.name.toLowerCase()))), bad = r?.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
     const off = j ? !j.on : r && !r.enabled, tone = off ? "" : j ? (last ? RUN[last.status][0] : "") : bad ? "red" : r?.lastRun ? "green" : "";
     const when = j ? j.schedule : a.runs.replace(/^\s*(routine\s+)?"[^"]+",?\s*/i, "") || r?.schedule || "";
-    return { name: a.name, bot: a.bot, botName: name(a.bot), after: f.after, reads: f.reads, writes: f.writes, asks: f.asks, queue: waiting().filter((i) => i.agent === a.name).length, start: /^on demand/i.test(when) || !when ? { title: "When you ask", sub: "No schedule" } : { title: off ? "Paused" : "On a schedule", sub: when }, tone, ran: last?.at ?? r?.lastRun ?? "", agent: a, sched: r || j };
+    return { name: a.name, bot: a.bot, botName: name(a.bot), after: f.after, reads: f.reads, writes: f.writes, asks: f.asks, queue: waiting().filter((i) => i.agent === a.name).length, start: /^on demand/i.test(when) || !when ? { title: "When you ask", sub: "" } : { title: off ? "Paused" : "On a schedule", sub: when }, tone, ran: last?.at ?? r?.lastRun ?? "", agent: a, sched: r || j };
   });
-  const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "Only a plan so far" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
+  const steps = S.steps.map((s) => { const j = S.jobs.find((x) => x.id === s.job), last = j && S.jobRuns.find((r) => r.job === j.id); return { name: s.name, bot: s.bot, botName: name(s.bot), after: s.inputs, reads: [], writes: [{ name: "Reports tab", use: "The combined result", asks: false }], asks: false, queue: 0, start: j ? { title: j.on ? "On a schedule" : "Paused", sub: j.schedule } : { title: "Not set up", sub: "" }, tone: last ? RUN[last.status][0] : "", ran: last?.at ?? "", step: s, sched: j }; });
   return [...agents, ...steps];
 }
-function map(group) {
-  const small = innerWidth < 720, p = place(group, small ? { w: 164, h: 54, x: 32, y: 10 } : {}), by = new Map(group.map((j) => [j.name, j])), pad = 3;
-  const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  lines.setAttribute("width", p.width + pad * 2); lines.setAttribute("height", p.height + pad * 2); lines.setAttribute("aria-hidden", "true");
-  for (const e of p.edges) { const l = document.createElementNS("http://www.w3.org/2000/svg", "path"); l.setAttribute("d", e.d); l.setAttribute("class", e.join ? "join" : e.asks ? "asks" : ""); l.setAttribute("transform", `translate(${pad} ${pad})`); lines.append(l); }
-  const tree = el("div", { class: "tree", style: `width:${p.width + pad * 2}px;height:${p.height + pad * 2}px` }, lines, p.nodes.map((n) => {
-    const j = by.get(n.job), tone = n.kind === "agent" || n.kind === "step" ? j.tone : n.kind === "ask" && j.queue ? "amber" : "";
-    return el("button", { type: "button", class: `node k-${n.kind}${n.kind === "step" && !j.step.job ? " plan" : ""}`, style: `left:${n.x + pad}px;top:${n.y + pad}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(n, j) }, icon(KIND[n.kind]), el("span", {}, el("b", {}, n.title.replaceAll("_", "_\u200b")), n.sub && el("span", {}, n.sub)), tone && dot(tone));
-  }));
-  // Shrinking keeps the whole shape in view. Boxes still open in full.
-  if (wf.fit) tree.style.zoom = String(Math.min(1, (Math.min(innerWidth - (small ? 64 : 180), 1280)) / (p.width + pad * 2)));
-  return tree;
+/** The words in one box. A phone has room for the first line only. */
+function label(kind, j) {
+  const list = (l, w) => (l.length === 1 ? [l[0], ""] : [n(l.length, w), l.join(", ")]);
+  if (kind === "start") { const brief = j.start.sub.replace(/\s*\(?\b(America\/)?(Toronto|New[ _]York|EST|EDT|ET)\b\)?/g, "").replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day( to |, | and |-)/g, "$1$2").replace(/( to | and |, |-)(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:|s|nes|rs|ur)day\b/g, "$1$2").replace(/([A-Z][a-z]{2}) to (?=[A-Z][a-z]{2}\b)/g, "$1-").trim().replace(/^[a-z]/, (c) => c.toUpperCase()); return j.start.title === "On a schedule" ? [brief.replace(/ ?(\d{1,2}:\d\d [AP]M).*/, ""), brief.match(/\d{1,2}:\d\d [AP]M.*/)?.[0] ?? ""] : [j.start.title, brief]; }
+  if (kind === "read") return list([...j.after, ...j.reads.map((r) => r.name)], "source");
+  if (kind === "write") return list(j.writes.map((w) => w.name), "result");
+  if (kind === "ask") return j.queue ? [`${j.queue} waiting`, "for your answer"] : ["Your OK", "Nothing waiting"];
+  return [j.name.replaceAll("_", "_\u200b"), j.step ? (j.step.job ? "Your step" : "Planned step") : ""];
+}
+/** Every job on one map, always as wide as the screen. */
+function map(jobs, bots) {
+  const small = innerWidth <= 720, width = small ? innerWidth - 20 : Math.min(innerWidth - 64 - 2 * Math.min(40, Math.max(16, innerWidth * 0.03)), 1320);
+  const p = place(jobs, bots, small ? { width, h: 66, gap: 7, row: 20, pad: 6, top: 34 } : { width }), svg = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+  const lines = svg("svg", { width: p.width, height: p.height, "aria-hidden": "true" });
+  for (const l of p.lines) lines.append(svg("path", { d: l.d, class: l.kind }));
+  return el("div", { class: "map" + (small ? " small" : ""), style: `width:${p.width}px` }, el("div", { class: "cols m s", "aria-hidden": "true" }, COLUMNS.map((c) => el("span", { style: `left:${p.x(c)}px;width:${p.w}px` }, small && c === "ask" ? "Approve" : TITLE[c]))),
+    el("div", { class: "tree", style: `height:${p.height}px` }, p.boxes.map((b) => el("div", { class: `band b-${b.bot}`, style: `top:${b.y}px;height:${b.h}px` }, el("h2", {}, name(b.bot), el("span", { class: "m s" }, ` ${n(b.count, "job")}`)))), lines,
+      p.nodes.map(({ kind, job: j, x, y }) => {
+        const [t, sub] = label(kind, j), tone = kind === "agent" ? j.tone : kind === "ask" && j.queue ? "amber" : "";
+        return el("button", { type: "button", class: `node k-${kind} b-${j.bot}${kind === "agent" && j.step && !j.step.job ? " plan" : ""}`, "aria-label": `${j.name}, ${TITLE[kind]}: ${t} ${sub}`, style: `left:${x}px;top:${y}px;width:${p.w}px;height:${p.h}px`, onclick: () => about(kind, j) }, icon(KIND[kind]), el("span", {}, el("b", {}, t), sub && el("span", {}, sub)), tone && dot(tone));
+      })));
 }
 /** A sheet over the page. It closes with its button, Escape or a tap outside. */
 function sheet(title, sub, ...body) {
@@ -295,19 +304,20 @@ function sheet(title, sub, ...body) {
 }
 const leave = (to) => { $("sheet")?.close(); go(to); scrollTo(0, 0); };
 /** What is behind one box on the map. */
-function about(x, j) {
-  const jobs = flowJobs(), a = j.agent, others = (k) => jobs.filter((o) => o !== j && o[k].some((r) => r.name === x.title)).map((o) => o.name), also = (label, l) => l.length > 0 && el("p", { class: "s" }, el("span", { class: "m" }, `${label} `), l.join(", "));
-  const next = el("button", { class: "btn", type: "button", onclick: () => stepForm(null, [j.name]) }, "Add a step after this");
-  if (x.kind === "from" || x.kind === "to") { const o = jobs.find((o) => o.name === x.title); return o ? about({ kind: o.step ? "step" : "agent", title: o.name }, o) : sheet(x.title, "Nothing with this name was found."); }
-  if (x.kind === "start") return sheet(x.title, j.name, el("p", {}, j.start.sub), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
-  if (x.kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
-  if (x.kind === "read") return sheet(x.title, `Read by ${j.name}`, x.sub && el("p", {}, x.sub), also("Also read by", others("reads")), also("Written by", others("writes")));
-  if (x.kind === "write") return sheet(x.title, `Result of ${j.name}`, x.sub && el("p", {}, x.sub), x.asks && el("p", { class: "note" }, "Only after your approval"), also("Also written by", others("writes")), also("Read by", others("reads")), el("div", { class: "bar" }, x.title === "Reports tab" && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next));
+function about(kind, j) {
+  const jobs = flowJobs(), a = j.agent, next = el("button", { class: "btn", type: "button", onclick: () => stepForm(null, [j.name]) }, "Add a step after this");
+  const others = (k, what) => jobs.filter((o) => o.name !== j.name && o[k].some((r) => r.name === what)).map((o) => o.name), also = (words, l) => l.length > 0 && el("p", { class: "m s" }, `${words} ${l.join(", ")}`);
+  const list = (rows) => el("ul", { class: "things" }, rows.map((r) => el("li", {}, r)));
+  const jump = (x) => { const o = jobs.find((k) => k.name === x); return o ? el("button", { class: "jump", type: "button", onclick: () => about("agent", o) }, x) : x; };
+  if (kind === "start") return sheet(j.start.title, j.name, el("p", {}, j.start.sub || (j.step ? "This step is only a plan so far. Make it a job to give it a time." : "It has no schedule. It runs when you ask its bot.")), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
+  if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
+  if (kind === "read") return sheet("Reads", j.name, list([...j.after.map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
+  if (kind === "write") { const on = jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab") && el("button", { class: "btn pri", type: "button", onclick: () => { rf.kind = "report"; leave("reports"); } }, "Open reports"), next)); }
   if (j.step) return sheet(j.name, `${j.botName}, step you added`, !j.step.job && el("p", { class: "note" }, "A plan. Nothing runs yet"), el("p", {}, el("span", { class: "m" }, "Uses: "), j.after.join(", ")), el("p", { class: "msg" }, j.step.what),
     el("div", { class: "bar" }, j.step.job ? el("button", { class: "btn pri", type: "button", onclick: () => { open.add("job-" + j.step.job); leave("schedules"); } }, "Open its job") : makeJob(j.step), el("button", { class: "btn", type: "button", onclick: () => stepForm(j.step) }, "Edit"), next,
       el("button", { class: "btn", type: "button", onclick: act(async () => { if (!confirm(`Delete ${j.name}?${j.step.job ? " Its job and schedule go too." : ""}`)) return; await api("step-remove", { id: j.step.id }); $("sheet")?.close(); await load(); say("Deleted"); }) }, "Delete")));
   const by = {}; for (const r of a.reads) (by[r.category] ??= []).push(r);
-  sheet(a.name, [j.botName, j.start.sub].join(" · "), el("p", {}, a.description), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`),
+  sheet(a.name, [j.botName, j.start.sub || j.start.title].join(" · "), el("p", {}, a.description), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("p", { class: "m s" }, `Main instructions: ${n(a.words, "word")}, read on every run.`),
     Object.entries(by).map(([c, rs]) => el("div", { class: "cat" }, el("span", { class: "m" }, c), el("ul", {}, rs.map((r) => el("li", {}, r.name.replace(`agents/${a.name}/`, ""), r.words ? el("span", { class: "m s" }, `  ${n(r.words, "word")}`) : null))))),
     a.missing.length ? el("p", { class: "err" }, `Named but not found: ${a.missing.join(", ")}`) : null, el("div", { class: "bar" }, next, a.home && link(`https://github.com/${S.repo}/blob/main/${a.home}`, "Edit on GitHub")));
 }
@@ -320,7 +330,7 @@ function stepForm(s = null, from = []) {
     const v = (k) => f.elements[k].value;
     if (!picked.size) throw Error("Pick at least one agent whose work it uses.");
     await api("step-save", { id: s?.id, name: v("name"), bot: v("bot"), what: v("what"), inputs: [...picked] });
-    $("sheet")?.close(); wf.bot = ""; await load(); $("joined")?.scrollIntoView({ behavior: "smooth" });
+    const v2 = v("name"); $("sheet")?.close(); wf.bot = ""; await load(); document.querySelector(`.node[aria-label^="${CSS.escape(v2)}, Agent"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, "Saved to your map") },
     el("fieldset", {}, el("legend", { class: "s" }, "Whose work does it use?"), jobs.map((j) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: picked.has(j.name), onchange: (e) => (e.target.checked ? picked.add(j.name) : picked.delete(j.name)) }), el("span", {}, j.name, el("span", { class: "m s" }, ` ${j.botName}`))))),
     field("Name", { name: "name", required: true, maxlength: "80", value: s?.name ?? "", placeholder: "For example: Monday market brief" }),
@@ -385,18 +395,13 @@ const V = {
   },
 
   workflows() {
-    const jobs = flowJobs(), groups = trees(jobs), on = (g) => !wf.bot || g.some((j) => j.bot === wf.bot), joined = groups.filter((g) => g.length > 1 && on(g)), alone = groups.filter((g) => g.length === 1 && on(g));
-    const add = el("button", { class: "btn pri", onclick: () => stepForm() }, "Add a step");
+    const jobs = flowJobs();
     if (!jobs.length) return [head("Workflows", "Connect your agents repo in Settings to see how your jobs run.")];
-    const chip = (id, t) => el("button", { class: "chip", "aria-pressed": String(wf.bot === id), onclick: () => { wf.bot = id; go("workflows"); } }, t);
     const used = S.bots.filter((b) => jobs.some((j) => j.bot === b.id));
-    const box = (id, title, sub, list) => panel(id, title, sub, el("div", { class: "flow", tabindex: "0", role: "group", "aria-label": `${title}: workflow map` }, list.map((g) => map(g))));
-    return [head("Workflows", "Each job from start to finish. Tap a box to see what is behind it.", add),
-      el("div", { class: "bar picks chips" }, chip("", "All"), used.map((b) => chip(b.id, b.name)), el("button", { class: "chip fit", "aria-pressed": String(wf.fit), onclick: () => { wf.fit = !wf.fit; go("workflows"); } }, "Fit to screen")),
-      el("p", { class: "key m s" }, [["start", "Starts it"], ["read", "Reads"], ["agent", "Agent"], ["ask", "Waits for you"], ["write", "Result"]].map(([k, t]) => el("span", {}, el("i", { class: "sq k-" + k }), t))),
-      joined.length > 0 && box("joined", "Linked", "Jobs that pick up where another one stops.", joined),
-      ...used.map((b) => [b, alone.filter(([j]) => j.bot === b.id)]).filter(([, l]) => l.length).map(([b, l]) => box("w-" + b.id, b.name, n(l.length, "separate job"), l)),
-      el("p", { class: "m s" }, "Every agent also reads its own folder in my-agents and your preferences, so those aren’t drawn.")];
+    if (!used.some((b) => b.id === wf.bot)) wf.bot = "";
+    return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" },
+      el("select", { "aria-label": "Bot", onchange: (e) => { wf.bot = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All bots"), used.map((b) => el("option", { value: b.id, selected: wf.bot === b.id }, b.name))),
+      el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))), map(jobs.filter((j) => !wf.bot || j.bot === wf.bot), used.map((b) => b.id))];
   },
 
   reports() {
@@ -411,7 +416,7 @@ const V = {
     const kinds = [["", "Everything"], ["report", "Reports"], ["prefs", "Preferences"], ["decide", "To decide"]], bots = [...new Set(all.map((x) => x.bot).filter(Boolean))].sort();
     if (!bots.includes(rf.bot)) rf.bot = "";
     draw();
-    return [head("Reports and preferences", el("span", { id: "unread" }, unread()), refresh()),
+    return [head("Reports and Preferences", el("span", { id: "unread" }, unread()), refresh()),
       el("div", { class: "bar picks chips" }, kinds.map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(rf.kind === k), onclick: () => { rf.kind = k; go("reports"); } }, k === "decide" && undecided ? `${t} (${undecided})` : t)),
         el("select", { "aria-label": "Bot", onchange: (e) => { rf.bot = e.target.value; draw(); } }, el("option", { value: "" }, "All bots"), bots.map((b) => el("option", { value: b, selected: rf.bot === b }, b)))), box,
       S.prefsRepo && panel("permanent", "What every bot follows", "Preferences you’ve made permanent.", P.rules.length ? P.rules.map((r) => fold("rule-" + r.name, cell(el("h3", {}, r.title)), el("div", { class: "in" }, md(r.text)))) : cell(el("p", { class: "m" }, "Nothing yet. Entries you make permanent show here.")))];
@@ -516,10 +521,7 @@ function go(to) {
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;
-  // A map keeps its place when the page redraws itself.
-  const was = new Map([...document.querySelectorAll(".flow")].map((e) => [e.parentElement.id, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
-  document.querySelectorAll(".flow").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
   // While something is running, keep the page fresh, but never while you are typing.
@@ -545,6 +547,9 @@ async function load() {
 }
 $nav.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { go(b.dataset.v); scrollTo(0, 0); }));
 addEventListener("hashchange", () => S && go(location.hash.slice(1)));
+/** The map is drawn to the width of the screen, so turning the phone draws it again. */
+let wide = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== wide) { wide = innerWidth; if (S && location.hash === "#workflows") go("workflows"); } });
 let left = 0;
 document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (S && Date.now() - left > 60_000 && !document.activeElement?.matches("input,textarea,select")) load(); });
 if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); navigator.serviceWorker.addEventListener("message", (e) => load().then(() => S && go(e.data))); }

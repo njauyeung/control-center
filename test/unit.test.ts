@@ -5,7 +5,7 @@ import { checkLink, fire } from "../src/bots/claude/start.ts";
 import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
-import { place, trees } from "../public/flow.js";
+import { place } from "../public/flow.js";
 import { findings, fromPrompt, readQueues, type Routine, scan, schedule } from "../src/scan.ts";
 
 const files = new Map([
@@ -145,14 +145,16 @@ test("reads an agent's workflow from its Connections table", () => {
   assert.deepEqual([p.flow.reads.map((r) => r.name), p.flow.writes.map((w) => w.name), p.home], [["research"], ["research", "Message to you"], ""]);
 });
 
-test("the map links jobs, keeps boxes apart and survives a circle", () => {
-  const job = (name: string, after: string[] = [], more = {}) => ({ name, bot: "claude", botName: "Claude", after, reads: [{ name: "Web", use: "" }], writes: [{ name: "Reports", use: "", asks: false }, { name: "Mail", use: "", asks: true }], asks: true, queue: 2, start: { title: "On", sub: "" }, ...more });
-  const jobs = [job("a"), job("b"), job("both", ["a", "b"]), job("alone"), job("lost", ["gone"])], groups = trees(jobs);
-  assert.deepEqual(groups.map((g: any) => g.map((j: any) => j.name)), [["a", "b", "both"], ["alone"], ["lost"]]);
-  const p = place(groups[0]), at = (n: string) => p.nodes.find((x: any) => x.title === n && x.kind === "agent");
-  assert.ok(at("both").x > at("a").x && at("a").x === at("b").x);
-  assert.equal(p.edges.filter((e: any) => e.join).length, 2);
-  for (const m of p.nodes) for (const o of p.nodes) assert.ok(m === o || Math.abs(m.x - o.x) >= p.w || Math.abs(m.y - o.y) >= p.h, `${m.title} overlaps ${o.title}`);
-  assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.y >= 0 && n.x + p.w <= p.width && n.y + p.h <= p.height));
-  assert.ok(place([job("a", ["b"]), job("b", ["a"])]).nodes.length > 0);
+test("the map gives every job one same-size row, links them and survives a circle", () => {
+  const job = (name: string, bot = "claude", after: string[] = [], reads = 1) => ({ name, bot, after, reads: Array(reads).fill({ name: "Web", use: "" }), writes: [{ name: "Reports", use: "", asks: false }, { name: "Mail", use: "", asks: true }], asks: true });
+  const jobs = [job("both", "claude", ["b", "a"]), job("alone", "claude", [], 9), job("a"), job("b", "duet"), job("lost", "duet", ["gone"], 0)];
+  for (const width of [370, 1300]) {
+    const p = place(jobs, ["claude", "duet", "muse"], { width }), row = (n: string) => p.nodes.filter((x: any) => x.job.name === n);
+    assert.deepEqual(p.nodes.filter((x: any) => x.kind === "agent").map((x: any) => x.job.name), ["a", "both", "alone", "b", "lost"]);
+    assert.deepEqual([row("alone").length, row("lost").length, new Set(row("alone").map((x: any) => x.y)).size], [5, 5, 1]);
+    assert.deepEqual([p.boxes.map((b: any) => b.count), p.lines.filter((l: any) => l.kind === "join").length], [[3, 2], 2]);
+    for (const m of p.nodes) for (const o of p.nodes) assert.ok(m === o || Math.abs(m.x - o.x) >= p.w || Math.abs(m.y - o.y) >= p.h);
+    assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.x + p.w <= width && n.y + p.h <= p.height));
+  }
+  assert.equal(place([job("a", "claude", ["b"]), job("b", "claude", ["a"])], ["claude"], { width: 900 }).nodes.length, 10);
 });
