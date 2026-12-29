@@ -119,21 +119,22 @@ function card(i) {
   const bin = tap("bin", "Delete", send("skip", "Deleted")), role = [a.role, a.company].filter(Boolean).join(", "), title = a.person || i.title;
   const name = el("h3", {}, dot(i.rag), out(reel ? a.url : a.profile, title));
   name.title = i.reason;
+  // A summary helps while a role is new. Once its documents exist, you have already read it.
+  const fact = (k) => a.facts.find(([f]) => f === k)?.[1], facts = a.facts.filter(([k]) => !["About", "Location", "Notes"].includes(k)), about = fact("Stage") === "Proposed" && fact("About");
   const many = S.queue.some((o) => o.agent === i.agent && o.sentBy !== i.sentBy);
   const sub = p ? [!x && a.profile && el("p", { class: "m s one" }, a.profile.replace(/^https?:\/\/(www\.)?|\/$/g, "")), el("p", { class: "m s" }, [x && p.handle && `@${p.handle}`, p.date].filter(Boolean).join(" · "))]
     : reel ? el("p", { class: "m s" }, i.title.replace(/^Keep (#\d+) \S+ [—-] (.*?)\??$/, "$1 $2"))
-    : job ? el("p", { class: "s" }, a.company, el("span", { class: "m" }, [a.facts.find(([k]) => k === "Location")?.[1], many && i.sentBy && `sent by ${whose({ bot: i.sentBy })}`].filter(Boolean).map((t) => ` · ${t}`).join("")))
+    : job ? el("p", { class: "s" }, a.company, el("span", { class: "m" }, [fact("Location"), many && i.sentBy && `sent by ${whose({ bot: i.sentBy })}`].filter(Boolean).map((t) => ` · ${t}`).join("")))
     : el("p", { class: "s" }, a.kind && el("strong", {}, a.kind), a.kind && role && " · ", role, a.thread && i.agent === "email-outreach" && ` · ${a.thread === "new" ? "new contact" : a.thread}`);
   const told = i.answer && el("p", { class: "note" }, `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[i.answer.status]}: ${i.answer.result}`);
   const count = el("span", { class: "m s num" }), tally = () => (count.textContent = p ? `${text.value.length}/${x ? 200 : 300}` : n(text.value.length, "character")), st = p?.stats ?? {};
   if (text) { tally(); text.addEventListener("input", tally); }
   const quick = [tap("check", { jobs: "Apply for me" }[i.agent] ?? "Approve", send("approve", `Sent to ${whose(i)}`), "yes"), w.manual && tap("pencil", "I applied myself", send("manual", `Sent to ${whose(i)}`))];
-  const facts = a.facts.filter(([k]) => !["About", "Location"].includes(k) && !(k === "Notes" && a.facts.some(([f]) => f === "About")));
-  return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), a.role || i.title) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, job ? null : box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Deleted")) : bin])),
+  return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), out(a.url, a.role || i.title)) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Deleted")) : bin])),
     told, i.check && !reel && el("p", { class: "note" }, i.check),
     p && [postText(p, a.url, "more-" + key), el("div", { class: "stats m s" }, x ? [st.replies != null && el("span", {}, icon("reply"), st.replies.toLocaleString()), st.likes != null && el("span", {}, icon("heart"), st.likes.toLocaleString())] : [st.reactions != null && el("span", {}, n(st.reactions, "reaction")), st.comments != null && el("span", {}, n(st.comments, "comment"))])],
-    job && [a.facts.find(([k]) => k === "About") && el("p", {}, a.facts.find(([k]) => k === "About")[1]), el("dl", { class: "facts s" }, facts.map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
-      el("div", { class: "foot" }, el("div", { class: "bar" }, web(a.url) && link(a.url, "Open posting"), web(a.folder) && link(a.folder, "Open documents")), el("div", { class: "acts" }, quick, tap("x", "Delete", send("skip", "Deleted"))))],
+    job && [about && el("p", {}, about), el("dl", { class: "facts s" }, facts.map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
+      web(a.folder) && el("div", { class: "bar" }, link(a.folder, "Documents"))],
     a.recent.length > 0 && el("table", { class: "posts s" }, el("thead", {}, el("tr", {}, ["Date", "Type", "Post"].map((t) => el("th", { scope: "col" }, t)))), el("tbody", {}, a.recent.map((o) => el("tr", {}, el("td", {}, o.date), el("td", {}, o.kind), el("td", { class: "one" }, out(o.url, o.text || "Open")))))),
     !box && !reel && !job && i.draft && el("p", { class: "msg" }, i.draft), !a.person && !job && i.action && el("p", { class: "m s" }, i.action),
     box && el("div", { class: "edit" + (p ? " blue" : "") }, subject && el("div", { class: "subj" }, subject),
