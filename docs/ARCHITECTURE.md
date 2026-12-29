@@ -35,6 +35,10 @@ There is one saved task, not one per model. It starts on Sonnet and hands each j
 
 One alarm is set for the next job due. Each job's clock moves on before its run starts, so an interruption can skip a run but never start it twice. A run is never retried for the same reason. A job more than three hours late is recorded as missed instead of started. A run that starts and says nothing for three hours is marked as having no report, and you are told.
 
+## Two queues, kept apart
+
+`queues/` waits for the owner. `bot-queues/` is work one bot leaves for another. Only the first can be answered, counted as waiting, alerted on or drawn as an approval on the map. The app only shows the second and points out work that has stopped moving. A task from a bot is a request, never the owner's approval, so anything that sends or posts still goes through the first queue.
+
 ## Add a bot
 
 To see its schedules only, use **Settings, Add another bot**, then have it call `save_routines` through the connector. To run jobs on it, give it a folder. See `src/bots/README.md`.

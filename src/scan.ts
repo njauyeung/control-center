@@ -6,6 +6,7 @@ export type Agent = {
   name: string; bot: string; description: string; runs: string; draft: boolean; words: number;
   reads: Read[]; missing: string[]; queue: number; flow: Flow;
   /** Its instructions file, or "" for a task that is only a prompt. */ home: string;
+  /** Its instructions tell it to pick up work other agents leave for it. */ picks?: boolean;
 };
 /** One job from start to finish, for the workflow map. `asks` means the owner has to say yes first. */
 export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
@@ -81,7 +82,7 @@ function reads(folder: string, files: Map<string, string>, text: string, own: st
   return [[...found.values()].sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)), [...missing].sort()];
 }
 
-const REPORTS = "Reports tab";
+const REPORTS = "Reports tab", PICKS = /\bbot-queues\/|\bbot_queue\.py\b/;
 /** What to call the thing in the first column of a Connections table. */
 function called(cell: string): string[] {
   const repo = cell.match(/`[\w-]+\/([\w.-]+)`/)?.[1], page = cell.match(/^Claude artifact.*\(([^)]+)\)/)?.[1];
@@ -100,7 +101,7 @@ function flow(meta: Record<string, string>, body: string, own: string): Flow {
   for (const [app = "", used = "", access = ""] of rows) {
     const use = plain(used);
     if (/control center/i.test(app)) { if (/save_report/.test(used)) writes.set(REPORTS, { use: "The full report", asks: false }); continue; }
-    if (/my-queue\b/.test(app)) { asks = true; continue; }
+    if (/my-queue\b/.test(app)) { asks ||= !/^[^.]*\bbot(-| )queue/i.test(used); continue; }
     if (/approval surface/i.test(used)) { asks = true; continue; }
     // Every agent reads these two, so drawing them each time would only add noise.
     if (/my-preferences\b/.test(app) || app.includes(`\`${own}\``)) continue;
@@ -174,7 +175,7 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
     agents.push({
       // instructions.md is enough on its own. Its bot: and schedule: lines win, and the README table fills in what it leaves out.
       name, bot: bots.find((b) => [b.id, b.name.toLowerCase()].includes((meta.bot ?? "").toLowerCase()))?.id ?? whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
-      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length, home: path, flow: flow(meta, body, repo),
+      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length, home: path, flow: flow(meta, body, repo), picks: PICKS.test([body, ...more].join("\n")),
     });
   }
   return { agents, queue: urgentFirst(queue) };
@@ -186,10 +187,52 @@ function urgentFirst(queue: Item[]): Item[] {
 }
 
 /** A repo that holds only open items, in one folder per agent: queues/<agent>/*.json. A folder can be empty. */
-export type Queues = { folders: string[]; items: Item[] };
+export type Queues = { folders: string[]; items: Item[]; tasks?: Task[]; decided?: Closed[]; done?: Closed[] };
+/** Work one agent leaves for another, in bot-queues/<receiving agent>/. It never waits for the owner. */
+export type Task = { id: string; from: string; to: string; sentBy: string; title: string; action: string; notes: string; link: string; added: string; started: string; startedBy: string };
+/** One finished line, from either log. `to` and `by` are only there for work between bots. */
+export type Closed = { day: string; title: string; outcome: string; from: string; sentBy: string; to: string; by: string; result: string; file: string };
 export function readQueues(files: Map<string, string>): Queues {
   const folders = [...new Set([...files.keys()].flatMap((p) => p.match(/^queues\/([^/]+)\//)?.[1] ?? []))].sort();
-  return { folders, items: folders.flatMap((f) => items(`queues/${f}`, f, files)) };
+  return { folders, items: folders.flatMap((f) => items(`queues/${f}`, f, files)), tasks: tasks(files), decided: log(files, "history"), done: log(files, "bot-history") };
+}
+function tasks(files: Map<string, string>): Task[] {
+  return [...files].flatMap(([p, raw]) => {
+    const [, to, id] = p.match(/^bot-queues\/([^/]+)\/([^/]+)\.json$/) ?? [];
+    let d: Record<string, unknown>;
+    try { d = id && JSON.parse(raw); } catch { return []; }
+    if (!d || typeof d !== "object" || Array.isArray(d)) return [];
+    const s = (k: string) => str(d[k]), on = s("status") === "started";
+    return [{ id, to, from: s("from"), sentBy: s("sent_by"), title: s("title") || id, action: s("action"), notes: s("notes"), link: s("link"), added: s("added"), started: on ? s("started") : "", startedBy: on ? s("started_by") : "" }];
+  }).sort((a, b) => a.added.localeCompare(b.added) || a.id.localeCompare(b.id));
+}
+/** The newest lines of a queue's log.csv, newest first as GitHub writes them. */
+function log(files: Map<string, string>, folder: string): Closed[] {
+  const [head = [], ...rows] = csv(files.get(`${folder}/log.csv`) ?? "");
+  return rows.slice(0, 100).map((r) => {
+    const s = (k: string) => r[head.indexOf(k)] ?? "";
+    return { day: s("closed"), title: s("title"), outcome: s("outcome"), from: s("from") || s("agent"), sentBy: s("sent_by"), to: s("to"), by: s("done_by"), result: s("result"), file: `${folder}/${s("file")}` };
+  });
+}
+function csv(text: string): string[][] {
+  const rows: string[][] = [[""]];
+  for (const [t] of text.matchAll(/"(?:[^"]|"")*"|,|\r?\n|[^",\r\n]+/g)) {
+    const row = rows.at(-1)!;
+    if (t === ",") row.push("");
+    else if (/^\r?\n$/.test(t)) rows.push([""]);
+    else row[row.length - 1] += t[0] === '"' ? t.slice(1, -1).replaceAll('""', '"') : t;
+  }
+  return rows.filter((r) => r.length > 1);
+}
+/** Work between bots that has stopped moving: never picked up, or started and left. */
+export function stuck(list: Task[], now = Date.now()): Finding[] {
+  const old = (t: string, days: number) => now - Date.parse(t) > days * 864e5, out: Finding[] = [];
+  for (const to of new Set(list.map((t) => t.to))) {
+    const mine = list.filter((t) => t.to === to), left = mine.filter((t) => t.started && old(t.started, 1)), waiting = mine.filter((t) => !t.started && old(t.added, 3));
+    if (left.length) out.push({ level: "look", title: `${to} started ${n(left.length, "task")} for another bot and hasn't finished`, detail: left.map((t) => t.title).join(", ") });
+    if (waiting.length) out.push({ level: "look", title: `${to} hasn't picked up ${n(waiting.length, "task")} from another bot`, detail: "Its instructions in your agents repo may not tell it to work its bot queue." });
+  }
+  return out;
 }
 /** An agent with a folder in the queue repo is read only from there, so finished items in an old copy don't come back. */
 export function withQueues(s: Scan, q: Queues): Scan {

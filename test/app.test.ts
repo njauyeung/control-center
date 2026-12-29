@@ -30,6 +30,11 @@ before(async () => {
   writeFileSync(join(q, "jobs/2.json"), JSON.stringify({ id: "2", title: "Moved", rag: "amber", draft: "Hi Sam", details: { subject: "Hello" } }));
   writeFileSync(join(q, "handoffs/3.json"), JSON.stringify({ id: "3", title: "For another bot", rag: "green" }));
   writeFileSync(join(q, "muse-test/4.json"), JSON.stringify({ id: "4", title: "Muse note", rag: "green", bot: "muse", action: "Save this note", draft: "Original words." }));
+  for (const [f, text] of Object.entries({ "bot-queues/jobs/5.json": JSON.stringify({ from: "replies", sent_by: "grok-bot", title: "Check a role", action: "Check it", status: "started", started: "2026-01-02T09:00-05:00", started_by: "duet", added: "2026-01-02" }),
+    "history/log.csv": "closed,agent,outcome,title,sent_by,file\n2026-01-02,jobs,approved,Old role,duet,jobs/2026-01/9.json\n", "history/jobs/2026-01/9.json": "{}", "bot-history/log.csv": "closed,from,to,outcome,title,sent_by,done_by,result,file\n2026-01-02,replies,jobs,done,Old check,grok-bot,duet,Fine,jobs/2026-01/8.json\n" })) {
+    mkdirSync(join(q, "..", f, ".."), { recursive: true });
+    writeFileSync(join(q, "..", f), text);
+  }
   const log = join(dir, "me-my-preferences-abc");
   for (const f of ["logs", "preferences"]) mkdirSync(join(log, f), { recursive: true });
   writeFileSync(join(log, "logs/TEMPLATE.md"), "---\nname: Template\n---\n");
@@ -66,6 +71,7 @@ test("reads tasks from their own repo, and keeps the last good copy", async () =
   assert.equal((await save("me/my-queue")).status, 200);
   let s = (await app.call("state")).body;
   assert.deepEqual([titles(s), s.agents[0].queue, s.queueRepo], [["Moved", "For another bot", "Muse note"], 1, "me/my-queue"]);
+  assert.deepEqual([s.tasks.map((t: any) => [t.to, t.startedBy]), s.decided[0].title, s.done[0].title], [[["jobs", "duet"]], "Old role", "Old check"]);
   queueUp = false;
   assert.match((await save("me/my-queue")).body.error, /can't read me\/my-queue/);
   assert.equal((await app.call("refresh", {})).status, 200);

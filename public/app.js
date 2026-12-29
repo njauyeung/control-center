@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id), $main = $("main"), $nav = documen
 let S, poll, open = new Set();
 /** What you typed on a card, kept while the page redraws. */
 const edits = new Map();
-const q = { agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "" };
+const q = { tab: "you", bot: "", agent: "", rag: "", from: "" }, rf = { kind: "", bot: "" }, wf = { bot: "" };
 /** Reports already opened, so redrawing the page doesn't fetch them again. */
 const bodies = new Map();
 
@@ -339,12 +339,55 @@ function stepForm(s = null, from = []) {
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, s ? "Save" : "Add to map")));
   sheet(s ? `Edit ${s.name}` : "Add a step", "It joins the work of other agents into one new job.", f);
 }
+/** Everything a bot has sent you to decide. */
+function forYou() {
+  const box = el("div"), draw = () => {
+    const hit = waiting().filter((i) => (!q.rag || i.rag === q.rag) && (!q.agent || i.agent === q.agent) && (!q.from || i.sentBy === q.from)), by = new Map(), sent = S.pending.filter((d) => !q.agent || d.agent === q.agent);
+    for (const i of hit) by.set(i.agent, [...(by.get(i.agent) ?? []), i]);
+    const groups = [...by].map(([a, l]) => {
+      const red = l.filter((i) => i.rag === "red").length, from = new Set(l.map((i) => i.sentBy).filter(Boolean)), off = l.some((i) => !i.can);
+      return el("section", { class: "box" }, lazy("q-" + a, cell(el("h2", {}, a), el("p", { class: "m s" }, [n(l.length, "item"), red && `${red} urgent`, from.size === 1 && `sent by ${name([...from][0])}`].filter(Boolean).join(", "))),
+        () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(card))));
+    });
+    box.replaceChildren(...groups, ...(hit.length ? [] : [el("p", { class: "m", style: "margin-bottom:24px" }, "Nothing here.")]),
+      panel("pending", "Pending", sent.length ? "You’ve answered these. Each one leaves when its bot reports it done." : "Nothing pending. Items you approve or delete wait here until their bot reports back.", sent.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
+        d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back")))));
+  };
+  const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; if (k === "agent" && q.agent) open.add("q-" + q.agent); draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
+  const all = (k) => [...new Set(S.queue.map((i) => i[k]).filter(Boolean))].sort();
+  draw();
+  return [el("div", { class: "bar picks" },
+    pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box];
+}
+const agent = (a) => S.agents.find((x) => x.name === a);
+/** "luma-events (Grok Bot) → email-outreach (Duet)" */
+const route = (from, sent, to, by) => { const who = (a, b) => [a, b && el("span", { class: "m" }, ` ${name(b)}`)]; return el("p", { class: "s route" }, el("span", {}, who(from, sent)), icon("link"), el("span", {}, who(to, by || agent(to)?.bot))); };
+const botPick = (list) => { const used = [...new Set(list.filter(Boolean))].sort(); if (!used.includes(q.bot)) q.bot = ""; return used.length > 1 && el("div", { class: "bar picks" }, el("select", { "aria-label": "Bot", onchange: (e) => { q.bot = e.target.value; go("queue"); } }, el("option", { value: "" }, "All bots"), used.map((b) => el("option", { value: b, selected: q.bot === b }, name(b))))); };
+/** Work bots leave for each other. Nothing here waits for you. */
+function botToBot() {
+  const doer = (t) => t.startedBy || agent(t.to)?.bot, pick = botPick(S.tasks.flatMap((t) => [t.sentBy, doer(t)])), list = S.tasks.filter((t) => !q.bot || t.sentBy === q.bot || doer(t) === q.bot);
+  const row = (t) => {
+    const days = Math.floor((Date.now() - Date.parse(t.started || t.added)) / 864e5), a = agent(t.to), slow = t.started ? days >= 1 : days >= 3;
+    return fold(`t-${t.to}/${t.id}`, cell(el("h3", {}, dot(slow ? "amber" : t.started ? "green" : ""), t.title), route(t.from, t.sentBy, t.to, t.startedBy), el("p", { class: "m s" }, t.started ? `Started ${when(t.started)}` : `Added ${day(t.added + "T12:00").replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}`)),
+      el("div", { class: "in" }, el("p", {}, t.action), t.notes && md(t.notes), !t.started && a && !a.picks && el("p", { class: "note" }, `${t.to} isn’t set up to pick up work from other bots yet. Its instructions need a “Bot queue” section.`), web(t.link) && el("div", { class: "bar" }, link(t.link, "Open link"))));
+  };
+  const on = list.filter((t) => t.started), idle = list.filter((t) => !t.started);
+  return el("div", {}, pick, panel("working", "Being worked on", on.length ? "" : "No bot is on another bot’s task right now.", on.map(row)), panel("idle", "Waiting to be picked up", idle.length ? "Each one starts when the receiving agent next runs." : "Nothing is waiting.", idle.map(row)));
+}
+/** Both logs together: what you decided, and what bots did for each other. */
+function finished() {
+  const pick = botPick([...S.decided, ...S.done].flatMap((r) => [r.sentBy, r.by])), TONE = { approved: "green", done: "green", "done by hand": "green", rejected: "", cancelled: "", "couldn't do": "red" };
+  const row = (r) => cell(el("h3", {}, dot(TONE[r.outcome] ?? "amber"), S.queueRepo ? out(`https://github.com/${S.queueRepo}/blob/main/${r.file}`, r.title) : r.title),
+    r.to ? route(r.from, r.sentBy, r.to, r.by) : el("p", { class: "s" }, r.from, r.sentBy && el("span", { class: "m" }, ` ${name(r.sentBy)}`)), r.result && el("p", { class: "s" }, r.result), el("p", { class: "m s" }, `${r.outcome[0]?.toUpperCase() ?? ""}${r.outcome.slice(1)} · ${day(r.day + "T12:00")}`));
+  const box = (id, title, sub, none, all) => { const l = all.filter((r) => !q.bot || r.sentBy === q.bot || r.by === q.bot); return panel(id, title, l.length ? sub : none, l.slice(0, 8).map(row), l.length > 8 && lazy(id + "-more", cell(el("h3", { class: "m" }, `Show ${l.length - 8} more`)), () => el("div", {}, l.slice(8).map(row)))); };
+  return el("div", {}, pick, el("div", { class: "both" }, box("log-you", "You decided", "Asked by a bot, answered by you.", "Nothing yet.", S.decided), box("log-bots", "Bots finished", "Asked by a bot, done by another bot.", "Nothing yet. Work one bot finishes for another shows here.", S.done)));
+}
 const V = {
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, list = waiting(), red = list.filter((i) => i.rag === "red").length, read = new Date(S.scanned), today = read.toDateString() === new Date().toDateString();
-    const out = [head("Overview", "", S.repo && refresh())], see = (rag) => () => { Object.assign(q, { agent: "", from: "", rag }); go("queue"); scrollTo(0, 0); };
-    if (S.repo) out.push(el("div", { class: "big" }, el("button", { onclick: see("") }, el("b", {}, list.length.toLocaleString()), "Outstanding"), el("button", { onclick: see("red") }, el("b", {}, red.toLocaleString()), "Urgent"), el("button", { onclick: () => { Object.assign(q, { agent: "", from: "", rag: "" }); go("queue"); $("pending").scrollIntoView(); } }, el("b", {}, S.pending.length.toLocaleString()), "Pending"), el("div", {}, el("b", {}, S.scanned ? read.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" }) : "Never"), "Last refresh")));
+    const out = [head("Overview", "", S.repo && refresh())], see = (rag) => () => { Object.assign(q, { tab: "you", agent: "", from: "", rag }); go("queue"); scrollTo(0, 0); };
+    if (S.repo) out.push(el("div", { class: "big" }, el("button", { onclick: see("") }, el("b", {}, list.length.toLocaleString()), "Outstanding"), el("button", { onclick: see("red") }, el("b", {}, red.toLocaleString()), "Urgent"), el("button", { onclick: () => { Object.assign(q, { tab: "you", agent: "", from: "", rag: "" }); go("queue"); $("pending").scrollIntoView(); } }, el("b", {}, S.pending.length.toLocaleString()), "Pending"), el("div", {}, el("b", {}, S.scanned ? read.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" }) : "Never"), "Last refresh")));
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.map(([t, ok, id]) => el("li", {}, el("span", { class: ok ? "done" : "" }, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
     out.push(trouble());
@@ -374,23 +417,9 @@ const V = {
   },
 
   queue() {
-    const box = el("div"), draw = () => {
-      const hit = waiting().filter((i) => (!q.rag || i.rag === q.rag) && (!q.agent || i.agent === q.agent) && (!q.from || i.sentBy === q.from)), by = new Map(), sent = S.pending.filter((d) => !q.agent || d.agent === q.agent);
-      for (const i of hit) by.set(i.agent, [...(by.get(i.agent) ?? []), i]);
-      const groups = [...by].map(([a, l]) => {
-        const red = l.filter((i) => i.rag === "red").length, from = new Set(l.map((i) => i.sentBy).filter(Boolean)), off = l.some((i) => !i.can);
-        return el("section", { class: "box" }, lazy("q-" + a, cell(el("h2", {}, a), el("p", { class: "m s" }, [n(l.length, "item"), red && `${red} urgent`, from.size === 1 && `sent by ${name([...from][0])}`].filter(Boolean).join(", "))),
-          () => el("div", {}, off ? el("p", { class: "tip m s" }, `To answer these from here, set up ${name(l.find((i) => !i.can).bot)} in Settings.`) : l[0].words.means && el("p", { class: "tip m s" }, l[0].words.means), l.map(card))));
-      });
-      box.replaceChildren(...groups, ...(hit.length ? [] : [el("p", { class: "m", style: "margin-bottom:24px" }, "Nothing here.")]),
-        panel("pending", "Pending", sent.length ? "You’ve answered these. Each one leaves when its bot reports it done." : "Nothing pending. Items you approve or delete wait here until their bot reports back.", sent.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
-          d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back")))));
-    };
-    const pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { q[k] = e.target.value; if (k === "agent" && q.agent) open.add("q-" + q.agent); draw(); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: q[k] === v }, t)));
-    const all = (k) => [...new Set(S.queue.map((i) => i[k]).filter(Boolean))].sort();
-    draw();
-    return [head("Queue", `${waiting().length.toLocaleString()} waiting for you, ${S.pending.length} pending.`, refresh()), el("div", { class: "bar picks" },
-      pick("agent", "All agents", all("agent").map((a) => [a, a])), pick("from", "All bots", all("sentBy").map((b) => [b, name(b)])), pick("rag", "All status", [["red", "Red"], ["amber", "Amber"], ["green", "Green"]])), box];
+    const busy = S.tasks.length, top = [head("Queue", `${waiting().length.toLocaleString()} waiting for you, ${busy ? n(busy, "task") : "nothing"} between bots.`, refresh()),
+      el("div", { class: "bar picks chips", role: "group", "aria-label": "Which queue" }, [["you", `For you (${waiting().length.toLocaleString()})`], ["bots", `Bot to bot (${busy.toLocaleString()})`], ["done", "Finished"]].map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(q.tab === k), onclick: () => { q.tab = k; go("queue"); } }, t)))];
+    return [...top, { you: forYou, bots: botToBot, done: finished }[q.tab]()];
   },
 
   workflows() {

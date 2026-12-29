@@ -4,7 +4,7 @@ One private web app for every AI bot you run. See what they are doing, switch sc
 
 - **Overview:** how much is waiting, what is broken, and the latest runs. Open a problem to send it to Claude with a note
 - **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
-- **Queue:** everything waiting for you, as cards you can edit, approve or delete. Answers move to Pending until the bot that made the item reports back
+- **Queue:** everything waiting for you, as cards you can edit, approve or delete. A second tab shows work bots leave for each other and which bot is on it, and a third shows what is finished from both. Answers move to Pending until the bot that made the item reports back
 - **Workflows:** one map of every job, a card each, branching from what starts it and what it reads to where its work ends up and where it waits for you. Add a step that joins the work of several agents, and make it a job when you're ready
 - **Reports and Preferences:** the briefings your bots save, and what they logged to your preferences, on one timeline
 - **Settings:** your bots, repos and notifications
@@ -43,7 +43,11 @@ Each agent is a folder with `agents/<name>/instructions.md`. These parts are opt
 
 ## Your queue repo
 
-Tasks can live in a repo of their own, so bots can update tasks without being able to edit agents. Name it `my-queue` next to your agents repo, or choose another in Settings. It has one folder per agent, `queues/<agent>/*.json`, with the same item fields as above. An agent with a folder there is read only from there. Your GitHub token needs read access to both repos.
+Tasks can live in a repo of their own, so bots can update tasks without being able to edit agents. Name it `my-queue` next to your agents repo, or choose another in Settings. It has one folder per agent, `queues/<agent>/*.json`, with the same item fields as above. An agent with a folder there is read only from there.
+
+The same repo can hold a second queue, for work one bot leaves for another: `bot-queues/<receiving agent>/*.json`, with `from`, `sent_by`, `title`, `action`, `status` (`open` or `started`), `started`, `started_by`, `added`, `link` and `notes`. It never waits for you. Finished work is read from `history/log.csv` (what you decided) and `bot-history/log.csv` (what bots did for each other). An agent is shown as able to pick work up when its instructions mention `bot-queues/`.
+
+Your GitHub token needs read access to both repos.
 
 ## Your preferences repo
 

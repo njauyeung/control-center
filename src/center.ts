@@ -6,7 +6,7 @@ import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
-import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues } from "./scan.ts";
+import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck } from "./scan.ts";
 import { type Preferences, readPreferences } from "./preferences.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
@@ -254,6 +254,7 @@ export class Center extends DurableObject<Env> {
     if (err) out.push({ level: "fix", title: "I can't read your agents repo", detail: err });
     const noQueue = this.get<string>("queue-error");
     if (noQueue) out.push({ level: "fix", title: "I can't read your queue repo", detail: `${noQueue} Tasks shown may be out of date.` });
+    out.push(...stuck(this.get<Queues>("queues")?.tasks ?? []));
     const noPrefs = this.get<string>("prefs-error");
     if (noPrefs) out.push({ level: "fix", title: "I can't read your preferences repo", detail: noPrefs });
     for (const b of this.breaks()) if (b.state !== "fix holding") out.push({ level: "fix", title: b.agent ? `${b.agent}: ${b.what}` : b.what, detail: b.came_back ? "The fix didn't hold." : "Not fixed yet." });
@@ -274,7 +275,7 @@ export class Center extends DurableObject<Env> {
   }
 
   state() {
-    const s = this.snapshot(), jobs = this.jobs(), found = this.findings(s);
+    const s = this.snapshot(), jobs = this.jobs(), found = this.findings(s), q = this.get<Queues>("queues");
     return {
       agents: [...s.agents, ...this.claudeOwn(s, jobs)], queue: this.answered(s), pending: this.pending(s), trouble: this.trouble(found), channels: this.channels(s), hub: { ...this.ear(HUB), message: LISTEN }, asks: this.sql("select id, agent, note, at, status, result from decisions where action = 'instruction' order by at desc limit 12"), findings: found,
       jobs: jobs.map((x) => ({ ...x, schedule: describe(x.when), problems: this.problems(x.name) })),
@@ -283,6 +284,7 @@ export class Center extends DurableObject<Env> {
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
       steps: this.steps(jobs),
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
+      tasks: q?.tasks ?? [], decided: q?.decided ?? [], done: q?.done ?? [],
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", prefsRepo: this.repos()?.prefs ?? "", prefs: this.get<Preferences>("prefs") ?? { entries: [], rules: [] }, scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),

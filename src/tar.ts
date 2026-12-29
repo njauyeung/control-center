@@ -1,4 +1,4 @@
-/** Reads a .tar.gz of a repo into path -> text. One download covers the whole repo. Closed queue items in history/ only grow, so their text is skipped. */
+/** Reads a .tar.gz of a repo into path -> text. One download covers the whole repo. Finished work in history/ and bot-history/ only grows, so just the list of the newest is read. */
 export async function untar(body: ReadableStream): Promise<Map<string, string>> {
   const data = new Uint8Array(await new Response(body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   const text = new TextDecoder();
@@ -16,7 +16,7 @@ export async function untar(body: ReadableStream): Promise<Map<string, string>> 
         const prefix = field(at + 345, 155);
         const name = longName || (prefix ? `${prefix}/` : "") + field(at, 100);
         // GitHub puts everything in one folder named after the commit.
-        files.set(name.slice(name.indexOf("/") + 1), size < 500_000 && !/^[^/]+\/history\//.test(name) && /\.(md|json|csv|py|html|tsx|ya?ml|toml)$/.test(name) ? text.decode(content) : "");
+        files.set(name.slice(name.indexOf("/") + 1), size < 500_000 && !/^[^/]+\/(bot-)?history\/(?!log\.csv$)/.test(name) && /\.(md|json|csv|py|html|tsx|ya?ml|toml)$/.test(name) ? text.decode(content) : "");
       }
       longName = "";
     }

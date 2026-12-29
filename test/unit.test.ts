@@ -6,7 +6,7 @@ import { BOTS, botFrom, toolsFor } from "../src/bots/index.ts";
 import { checkWhen, describe, fromCron, nextRun, UserError } from "../src/jobs.ts";
 import { checkEndpoint, makeKeys, nudge } from "../src/push.ts";
 import { place } from "../public/flow.js";
-import { findings, fromPrompt, readQueues, type Routine, scan, schedule } from "../src/scan.ts";
+import { findings, fromPrompt, readQueues, type Routine, scan, schedule, stuck } from "../src/scan.ts";
 
 const files = new Map([
   ["README.md", '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/comments/`](x) | comments (Grok Bot) | Drafts comments | Routine "Daily comments", 7 AM |\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Job sweep", Tue |\n'],
@@ -159,4 +159,25 @@ test("the map gives every job a card of one size, links them and survives a circ
     assert.ok(p.nodes.every((n: any) => n.x >= 0 && n.x + p.w <= width && n.y + p.h <= p.height));
   }
   assert.equal(place([job("a", ["b"]), job("b", ["a"])], { width: 900 }).cards.length, 2);
+});
+
+test("work between bots is read apart from what waits for the owner", () => {
+  const task = (d: object) => JSON.stringify({ from: "events", sent_by: "grok-bot", title: "Draft it", action: "Draft one.", status: "open", added: "2026-01-02", ...d });
+  const q = readQueues(new Map([
+    ["queues/jobs/1.json", JSON.stringify({ id: "1", title: "Yours" })],
+    ["bot-queues/README.md", "x"], ["bot-queues/emails/a.json", task({})], ["bot-queues/emails/b.json", task({ status: "started", started: "2026-01-03T09:00-05:00", started_by: "duet" })], ["bot-queues/emails/bad.json", "{"],
+    ["history/log.csv", 'closed,agent,outcome,edited,title,person,company,sent_by,added,file\n2026-01-02,jobs,approved,no,"Analyst, ""Acme""\nToronto",,,duet,2026-01-01,jobs/2026-01/1.json\n'],
+    ["bot-history/log.csv", "closed,from,to,outcome,title,sent_by,done_by,result,added,file\n2026-01-02,events,emails,done,Draft,grok-bot,duet,Drafted,2026-01-01,emails/2026-01/a.json\n"],
+  ]));
+  assert.deepEqual([q.folders, q.items.map((i) => i.title), q.tasks!.map((t) => [t.to, t.id, t.startedBy])], [["jobs"], ["Yours"], [["emails", "a", ""], ["emails", "b", "duet"]]]);
+  assert.deepEqual([q.decided![0].title, q.decided![0].from, q.decided![0].sentBy, q.decided![0].to], ['Analyst, "Acme"\nToronto', "jobs", "duet", ""]);
+  assert.deepEqual([q.done![0].to, q.done![0].by, q.done![0].result, q.done![0].file], ["emails", "duet", "Drafted", "bot-history/emails/2026-01/a.json"]);
+  assert.deepEqual(stuck(q.tasks!, Date.parse("2026-01-03T15:00:00Z")), []);
+  assert.deepEqual(stuck(q.tasks!, Date.parse("2026-01-09T15:00:00Z")).map((f) => f.title), ["emails started 1 task for another bot and hasn't finished", "emails hasn't picked up 1 task from another bot"]);
+});
+
+test("an agent says whether it picks up other agents' work, and that never counts as waiting for the owner", () => {
+  const read = (use: string, body = "") => scan(new Map([["agents/a/instructions.md", `Go. ${body}\n\n## Connections\n| App | Used for | Access |\n|---|---|---|\n| GitHub \`me/my-queue\` | ${use} | write |\n`]]), [{ id: "duet", name: "Duet" }] as any, "duet", "me/my-agents").agents[0];
+  assert.deepEqual([read("Bot queue: work from other agents", "Work `bot-queues/a/`.").picks, read("Bot queue: work from other agents").flow.asks], [true, false]);
+  assert.deepEqual([read("Open items").picks, read("Open items").flow.asks], [false, true]);
 });
