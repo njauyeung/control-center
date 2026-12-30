@@ -255,6 +255,11 @@ test("a Duet channel sleeps until the owner decides, then gets exactly that", as
   assert.match((await app.call("decide", { agent: "muse-test", id: "4", action: "manual" })).body.error, /Pick approve/);
   await app.call("decide", { agent: "jobs", id: "2", action: "skip" });
   await app.call("decide", { agent: "jobs", id: "2", action: "approve", text: "Hi Sam!", subject: "Hello again" });
+  // Answers are held, and nothing wakes, until they are sent.
+  assert.deepEqual((await state()).pending.map((d: any) => [d.item, d.status, d.text]), [["2", "held", "Hi Sam!"]]);
+  assert.deepEqual([((await tasks.get(second)) as any).status, (await app.call("send-held", { bot: "muse" })).status], ["working", 400]);
+  assert.deepEqual((await app.call("send-held", {})).body, { sent: 1 });
+  assert.match((await app.call("send-held", {})).body.error, /Nothing is waiting/);
   await tool("save_routines", { routines: [{ id: "trig_d", name: "Drafts", bot: "duet", enabled: true }, { id: "trig_h", name: "Built in", bot: "duet", enabled: true }, { id: "trig_c", name: "Mine", bot: "claude", enabled: true }] });
   assert.match((await app.call("change", { id: "trig_c", action: "pause" })).body.error, /Move it/);
   assert.match((await app.call("change", { id: "trig_h", action: "pause" })).body.error, /looks after that one itself/);
@@ -285,6 +290,11 @@ test("Muse collects a decision for an item that names it, once", async () => {
   assert.deepEqual([item.bot, item.can], ["muse", true]);
   assert.equal((await app.call("decide", { agent: "muse-test", id: "4", action: "approve", text: "Edited words, exactly." })).status, 200);
   const pending = async () => (await state()).pending.map((d: any) => [d.item, d.said, d.status]);
+  assert.deepEqual([await pending(), (await work("muse")).decisions ?? []], [[["4", "Approved", "held"]], []]);
+  await app.call("undecide", { id: (await state()).pending[0].id });
+  assert.deepEqual(await pending(), []);
+  await app.call("decide", { agent: "muse-test", id: "4", action: "approve", text: "Edited words, exactly." });
+  assert.equal((await app.call("send-held", { bot: "muse" })).status, 200);
   assert.deepEqual(await pending(), [["4", "Approved", "queued"]]);
   assert.deepEqual((await work("duet")).decisions ?? [], []);
   const got = await work("muse");

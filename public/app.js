@@ -94,7 +94,7 @@ function jobForm(j) {
 const WAIT = () => (S.hub.state === "listening" || S.channels.some((c) => c.state === "listening") ? "Going to Duet now" : "Duet isn’t listening. It gets this when it is");
 const out = (u, t, c) => (web(u) ? el("a", { href: u, target: "_blank", rel: "noreferrer", class: c }, t) : t);
 /** Still yours to answer. Anything answered moves to Pending until its bot reports back. */
-const waiting = () => S.queue.filter((i) => !["queued", "started"].includes(i.answer?.status));
+const waiting = () => S.queue.filter((i) => !["held", "queued", "started"].includes(i.answer?.status));
 
 /** A post's text opens the post. Long ones end in "more", which unfolds the rest in place. */
 function postText(p, url, key) {
@@ -116,13 +116,11 @@ function card(i) {
   if (subject) { if (kept.subject != null) subject.value = kept.subject; subject.addEventListener("input", keep("subject")); }
   const clip = () => navigator.clipboard.writeText(text.value);
   const send = (action, done) => i.can && act(async () => {
-    const sure = { approve: w.sure, skip: w.skipSure }[action];
-    if (sure && !confirm(`${i.title}\n\n${sure}`)) return;
     if (action === "approve" && w.how === "copy") await clip();
     try { await api("decide", { agent: i.agent, id: i.id, action, text: text ? text.value : i.draft, subject: subject ? subject.value : i.subject }); edits.delete(key); } finally { await load(); }
     say(done);
   });
-  const bin = tap("bin", "Delete", send("skip", "Deleted")), role = [a.role, a.company].filter(Boolean).join(", "), title = a.person || i.title;
+  const bin = tap("bin", "Delete", send("skip", "Added to Pending")), role = [a.role, a.company].filter(Boolean).join(", "), title = a.person || i.title;
   const name = el("h3", {}, dot(i.rag), out(reel ? a.url : a.profile, title));
   name.title = i.reason;
   // A summary helps while a role is new. Once its documents exist, you have already read it.
@@ -135,8 +133,8 @@ function card(i) {
   const told = i.answer && el("p", { class: "note" }, `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[i.answer.status]}: ${i.answer.result}`);
   const count = el("span", { class: "m s num" }), tally = () => (count.textContent = p ? `${text.value.length}/${x ? 200 : 300}` : n(text.value.length, "character")), st = p?.stats ?? {};
   if (text) { tally(); text.addEventListener("input", tally); }
-  const quick = [tap("check", { jobs: "Apply for me" }[i.agent] ?? "Approve", send("approve", `Sent to ${whose(i)}`), "yes"), w.manual && tap("pencil", "I applied myself", send("manual", `Sent to ${whose(i)}`))];
-  return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), out(a.url, a.role || i.title)) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Deleted")) : bin])),
+  const quick = [tap("check", { jobs: "Apply for me" }[i.agent] ?? "Approve", send("approve", "Added to Pending"), "yes"), w.manual && tap("pencil", "I applied myself", send("manual", "Added to Pending"))];
+  return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), out(a.url, a.role || i.title)) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Added to Pending")) : bin])),
     i.expires && el("p", { class: "m s" }, expiry(i.expires)), told, i.check && !reel && el("p", { class: "note" }, i.check),
     p && [postText(p, a.url, "more-" + key), el("div", { class: "stats m s" }, x ? [st.replies != null && el("span", {}, icon("reply"), st.replies.toLocaleString()), st.likes != null && el("span", {}, icon("heart"), st.likes.toLocaleString())] : [st.reactions != null && el("span", {}, n(st.reactions, "reaction")), st.comments != null && el("span", {}, n(st.comments, "comment"))])],
     job && [about && el("p", {}, about), el("dl", { class: "facts s" }, facts.map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
@@ -144,8 +142,8 @@ function card(i) {
     a.recent.length > 0 && el("table", { class: "posts s" }, el("thead", {}, el("tr", {}, ["Date", "Type", "Post"].map((t) => el("th", { scope: "col" }, t)))), el("tbody", {}, a.recent.map((o) => el("tr", {}, el("td", {}, o.date), el("td", {}, o.kind), el("td", { class: "one" }, out(o.url, o.text || "Open")))))),
     !box && !reel && !job && i.draft && el("p", { class: "msg" }, i.draft), !a.person && !job && i.action && el("p", { class: "m s" }, i.action),
     box && el("div", { class: "edit" + (p ? " blue" : "") }, subject && el("div", { class: "subj" }, subject),
-      p && el("div", { class: "kind" }, a.kind && el("span", { class: "pill" }, a.kind)), w.how === "copy" && tap("copy", "Copy and approve", i.can ? send("approve", "Copied and approved") : act(clip, "Copied"), "corner"), text,
-      el("div", { class: "foot" + (w.how === "send" ? "" : " end") }, count, w.how === "send" && tap("send", "Approve and send", send("approve", "Sent to Duet")))));
+      p && el("div", { class: "kind" }, a.kind && el("span", { class: "pill" }, a.kind)), w.how === "copy" && tap("copy", "Copy and approve", i.can ? send("approve", "Copied, and added to Pending") : act(clip, "Copied"), "corner"), text,
+      el("div", { class: "foot" + (w.how === "send" ? "" : " end") }, count, w.how === "send" && tap("send", "Approve", send("approve", "Added to Pending")))));
 }
 const whose = (i) => name(i.bot);
 /** Just enough markdown for logs and reports: paragraphs, lists, headings, links and tables. Only ever makes text, never raw HTML. */
@@ -235,19 +233,18 @@ function prefRow(e) {
 }
 /** A preference to decide: what it says, who logged it, and room for a comment. */
 function prefCard(i) {
-  const e = S.prefs.entries.find((x) => x.id === i.id), key = `${i.agent}/${i.id}`, w = i.words, note = el("textarea", { rows: "2", "aria-label": `Comment on ${i.title}`, placeholder: "Add a comment (optional)" });
+  const e = S.prefs.entries.find((x) => x.id === i.id), key = `${i.agent}/${i.id}`, note = el("textarea", { rows: "2", "aria-label": `Comment on ${i.title}`, placeholder: "Add a comment (optional)" });
   note.value = edits.get(key)?.note ?? "";
   const send = (action, done) => i.can && act(async () => {
     const text = note.value.trim();
     if (action === "revise" && !text) { note.focus(); throw Error("Write your comment first."); }
-    if (action === "skip" && !confirm(`${i.title}\n\n${w.skipSure}`)) return;
     try { await api("decide", { agent: i.agent, id: i.id, action, text: i.draft, note: text }); edits.delete(key); } finally { await load(); }
     say(done);
   });
-  const only = tap("send", "Send comment only", send("revise", "Comment sent")), lit = () => (only.hidden = !note.value.trim());
+  const only = tap("send", "Add comment only", send("revise", "Added to Pending")), lit = () => (only.hidden = !note.value.trim());
   note.addEventListener("input", () => { edits.set(key, { note: note.value }); lit(); }); lit();
   return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, el("h3", {}, dot(i.rag), i.title), el("p", { class: "m s" }, [`Sent by ${e ? [e.bot, e.sub].filter(Boolean).join(", ") : name(i.sentBy)}`, day(i.added + "T12:00")].join(" · "))),
-    el("div", { class: "acts" }, tap("check", "Make permanent", send("approve", `Sent to ${whose(i)}`), "yes"), tap("bin", "Delete", send("skip", "Deleted")))),
+    el("div", { class: "acts" }, tap("check", "Make permanent", send("approve", "Added to Pending"), "yes"), tap("bin", "Delete", send("skip", "Added to Pending")))),
     i.answer && el("p", { class: "note" }, `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[i.answer.status]}: ${i.answer.result}`),
     e?.description && el("p", {}, e.description), el("div", { class: "post" }, el("p", { class: "m s" }, "Proposed preference"), md(i.draft)),
     el("div", { class: "edit" }, note, el("div", { class: "foot end" }, only)),
@@ -405,10 +402,25 @@ function botToBot() {
   const list = [...S.tasks].sort((a, b) => !!b.started - !!a.started);
   return lane("bot-to-bot", "agent", "bot", "Bot To Bot", list.length, list.length ? list.map(row) : cell(el("p", { class: "m" }, "No bot has left work for another.")));
 }
-/** What you have answered and a bot hasn't finished yet. */
+/** Your answers. They are held here until you send them, so each bot starts once for all of them. */
 function pending() {
-  return lane("pending", "start", "clock", "Pending", S.pending.length, S.pending.length ? S.pending.map((d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot("amber"), d.title), el("p", { class: "m s" }, `${d.said} · ${d.agent} · ${d.status === "started" ? `${name(d.bot)} picked it up` : `waiting for ${name(d.bot)}`} · ${when(d.at)}`)),
-    d.status === "queued" ? el("button", { class: "btn", onclick: change("undecide", { id: d.id }, "Back in the queue") }, "Undo") : Date.now() - Date.parse(d.at) > 108e5 && el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back"))) : cell(el("p", { class: "m" }, "Nothing is pending.")));
+  const held = S.pending.filter((d) => d.status === "held"), sent = S.pending.filter((d) => d.status !== "held"), bots = [...new Set(held.map((d) => d.bot))].sort(), of = (b) => held.filter((d) => !b || d.bot === b);
+  const go = (b = "") => act(async () => {
+    const by = new Map(), warn = new Set();
+    for (const d of of(b)) { const k = `${d.said}, ${d.agent}`; by.set(k, (by.get(k) ?? 0) + 1); if (d.warn) warn.add(`${d.agent}: ${d.warn}`); }
+    if (!confirm([`Send ${n(of(b).length, "answer")} to ${b ? name(b) : bots.map(name).join(" and ")}?`, [...by].map(([k, c]) => `${c} × ${k}`).join("\n"), [...warn].join("\n")].filter(Boolean).join("\n\n"))) return;
+    try { const { sent } = await api("send-held", { bot: b }); say(`${n(sent, "answer")} sent`); } finally { await load(); }
+  });
+  // An answer you take back keeps what you had typed.
+  const undo = (d) => el("button", { class: "btn", onclick: act(async () => { await api("undecide", { id: d.id }); if (d.text || d.note) edits.set(`${d.agent}/${d.item}`, { ...(d.text && { text: d.text }), ...(d.subject && { subject: d.subject }), ...(d.note && { note: d.note }) }); await load(); }, "Back in the queue") }, "Undo");
+  const back = (d) => el("button", { class: "btn", onclick: act(async () => { if (!confirm(`${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back in the queue?`)) return; await api("undecide", { id: d.id }); await load(); }) }, "Put back");
+  const row = (d) => el("div", { class: "cell sent" }, el("div", {}, el("h3", {}, dot(d.status === "held" ? "new" : "amber"), d.title), el("p", { class: "m s" }, [d.said, d.agent, d.status === "started" ? `${name(d.bot)} picked it up` : d.status === "queued" && `waiting for ${name(d.bot)}`, when(d.at)].filter(Boolean).join(" · ")), d.note && el("p", { class: "s" }, `“${d.note}”`)),
+    d.status !== "started" ? undo(d) : Date.now() - Date.parse(d.at) > 108e5 && back(d));
+  return lane("pending", "start", "clock", "Pending", S.pending.length,
+    held.length > 0 && el("div", { class: "cell all" }, el("button", { class: "btn pri", type: "button", onclick: go() }, `Send all ${held.length.toLocaleString()}`), bots.length > 1 && bots.map((b) => el("button", { class: "btn", type: "button", onclick: go(b) }, `Only ${name(b)}, ${of(b).length}`))),
+    held.length > 0 && lazy("held", cell(el("h3", {}, "Ready to send"), el("p", { class: "m s" }, n(held.length, "answer"))), () => el("div", {}, held.map(row))),
+    sent.length > 0 && lazy("sent", cell(el("h3", {}, "Sent"), el("p", { class: "m s" }, `${n(sent.length, "answer")} with ${[...new Set(sent.map((d) => name(d.bot)))].join(" and ")}`)), () => el("div", {}, sent.map(row))),
+    !S.pending.length && cell(el("p", { class: "m" }, "Your answers collect here until you send them.")));
 }
 /** Both logs together: what you decided, and what bots did for each other. */
 function finished() {
@@ -453,7 +465,7 @@ const V = {
   },
 
   queue() {
-    return [head("Queue", `${waiting().length.toLocaleString()} waiting for you. ${S.tasks.length ? n(S.tasks.length, "task") : "Nothing"} between bots.`, refresh()), forYou(), botToBot(), pending(), finished()];
+    return [head("Queue", `${waiting().length.toLocaleString()} waiting for you. ${S.tasks.length ? n(S.tasks.length, "task") : "Nothing"} between bots.`, refresh()), pending(), forYou(), botToBot(), finished()];
   },
 
   workflows() {

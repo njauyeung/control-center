@@ -29,7 +29,7 @@ One shared connector at `/mcp`, and one adapter file per bot in `src/bots/`. Cla
 
 Each adapter says what its bot can do (start, stop, report, take decisions). The page only shows controls that bot supports. Each has its own test: start or check in, read the agents repo, report back. A bot can't be given work until its test passes.
 
-**Decisions.** The app never edits queue files. It saves the owner's decision (approve, edit, skip) and hands it once to the bot that made the item. That bot does the work, reports the result, and removes the queue file as it does now. Each approval covers one item and the exact text shown.
+**Decisions.** The app never edits queue files. It saves the owner's decision (approve, edit, skip), holds it until the owner sends the batch, and hands it once to the bot that made the item. That bot does the work, reports the result, and removes the queue file as it does now. Each approval covers one item and the exact text shown.
 
 **Switching.** A job can move to another bot only when that bot has passed its test and can reach every app the job needs. One bot holds a run at a time. The owner switches by hand first; the app may suggest a switch, never make one, until that has proved reliable. A run that may already have sent something is never handed over automatically.
 

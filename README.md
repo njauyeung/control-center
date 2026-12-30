@@ -4,7 +4,7 @@ One private web app for every AI bot you run. See what they are doing, switch sc
 
 - **Overview:** how much is waiting, what is broken, and the latest runs. Open a problem to send it to Claude with a note
 - **Schedules:** pause, run or edit a job, and choose which bot and model runs it. Schedules a bot keeps itself can be paused, run and adjusted from here too
-- **Queue:** everything waiting for you, as cards you can edit, approve or delete. Work bots leave for each other, answers still pending and finished work each have their own box. Answers move to Pending until the bot that made the item reports back
+- **Queue:** everything waiting for you, as cards you can edit, approve or delete. Work bots leave for each other, answers still pending and finished work each have their own box. Answers collect in Pending until you send them all at once, so each bot starts once, and stay there until it reports back
 - **Workflows:** every job drawn from start to finish: what starts it, each app and document it reads, the agent, your approval, and where its work ends up. Jobs that feed each other are joined. Add a step that joins the work of several agents, and make it a job when you're ready
 - **Reports:** the briefings your bots save, by day
 - **Settings:** your bots, repos and notifications

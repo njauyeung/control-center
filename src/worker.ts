@@ -51,6 +51,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "runner-drop": return out(await c.dropLink(s("bot") || "claude"));
     case "decide": return out(await c.decide(d));
     case "instruct": return out(await c.instruct(d));
+    case "send-held": return out(await c.sendHeld(s("bot")));
     case "undecide": await c.undecide(s("id")); return json({ ok: true });
     case "channel-test": return out(await c.testChannel(s("name")));
     case "change": return out(await c.changeRoutine(s("id"), s("action"), s("detail")));

@@ -266,6 +266,8 @@ export class Center extends DurableObject<Env> {
       if (last?.ran_on && last.model && !last.ran_on.toLowerCase().includes(last.model)) out.push({ level: "look", title: `${x.name} ran on a different model`, detail: `You picked ${title(last.model)}. It says it ran on ${last.ran_on}.` });
       if (last?.status === "missed") out.push({ level: "look", title: `${x.name} missed its last run`, detail: "This app was unreachable when it was due. Run it now if you still need it." });
     }
+    const kept = this.one("select count(*) c, min(at) at from decisions where status = 'held'")!;
+    if (kept.c && Date.now() - Date.parse(kept.at) > 864e5) out.push({ level: "look", title: `${kept.c} answer${kept.c === 1 ? " hasn't" : "s haven't"} been sent`, detail: "They wait in Pending, on the Queue page, until you send them." });
     const hub = this.ear(HUB);
     if (hub.state !== "listening" && (hub.state || hub.test?.status === "queued")) out.push({ level: hub.tested ? "fix" : "look", title: "Duet isn't listening", detail: `${hub.state === "can't wait" ? "Everything connected, but it can't stay connected" : hub.state ? "Everything stopped listening" : "Everything hasn't connected yet"}${hub.seen ? ` (${hub.seen})` : ""}. Send it the message in Settings, under Duet.` });
     // Jobs here count as live schedules, so an agent that runs as one isn't reported as missing.
@@ -588,11 +590,12 @@ export class Center extends DurableObject<Env> {
   }
   /** What the owner has answered and a bot hasn't finished yet, newest first. */
   private pending(s: Scan) {
-    return this.sql("select id, bot, agent, item, title, action, status, at from decisions where item <> '' and status in ('queued', 'started') order by at desc").map((d) => {
+    return this.sql("select id, bot, agent, item, title, action, text, subject, note, status, at from decisions where item <> '' and status in ('held', 'queued', 'started') order by at desc").map((d) => {
       const i = s.queue.find((x) => x.agent === d.agent && x.id === d.item), w = WORDS[d.agent] ?? PLAIN;
-      return { ...d, title: i?.about?.person || d.title, said: { approve: w.approve, manual: w.manual, skip: w.skip, revise: "Asked for changes" }[d.action as "approve"] };
+      return { ...d, title: i?.about?.person || d.title, said: { approve: w.approve, manual: w.manual, skip: w.skip, revise: "Asked for changes" }[d.action as "approve"], warn: d.status === "held" ? { approve: w.sure, skip: w.skipSure }[d.action as "approve"] ?? "" : "" };
     });
   }
+  /** Saves one answer. Nothing reaches a bot until the owner sends what is held, so one start covers many answers. */
   async decide(d: Row): Promise<Result<null>> {
     return this.wrap(async () => {
       const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i && this.doer(i, s), action = String(d.action), note = String(d.note ?? "").trim();
@@ -603,10 +606,24 @@ export class Center extends DurableObject<Env> {
       if (action === "approve" && i.draft && !String(d.text ?? "").trim()) throw new UserError("The text is empty.");
       if (bot === "duet") this.hears(i.agent); else this.ready(bot);
       if (this.one("select 1 from decisions where agent = ? and item = ? and status = 'started'", i.agent, i.id)) throw new UserError("It is already being worked on. Wait for it to report back.");
-      this.sql("delete from decisions where agent = ? and item = ? and status = 'queued'", i.agent, i.id);
-      this.sql("insert into decisions values(?,?,?,?,?,?,?,?,?,?,?,'queued','')", crypto.randomUUID().slice(0, 8), bot, i.agent, i.id, i.title, action, action === "approve" ? String(d.text ?? "").trim().slice(0, 20_000) : "", action === "approve" ? String(d.subject ?? "").trim().slice(0, 500) : "", note.slice(0, 4000), i.draft, now());
-      await this.wake(bot, false);
+      this.sql("delete from decisions where agent = ? and item = ? and status in ('held', 'queued')", i.agent, i.id);
+      this.sql("insert into decisions values(?,?,?,?,?,?,?,?,?,?,?,'held','')", crypto.randomUUID().slice(0, 8), bot, i.agent, i.id, i.title, action, action === "approve" ? String(d.text ?? "").trim().slice(0, 20_000) : "", action === "approve" ? String(d.subject ?? "").trim().slice(0, 500) : "", note.slice(0, 4000), i.draft, now());
       return null;
+    });
+  }
+  /** Sends what is held, to one bot or to all, and starts each bot once. One that can't be reached doesn't stop the others. */
+  async sendHeld(only: string): Promise<Result<{ sent: number }>> {
+    return this.wrap(async () => {
+      let sent = 0;
+      const wrong: string[] = [];
+      for (const { bot } of this.sql("select distinct bot from decisions where status = 'held' and (?1 = '' or bot = ?1)", only)) try {
+        if (bot === "duet") for (const { agent } of this.sql("select distinct agent from decisions where status = 'held' and bot = 'duet'")) this.hears(agent); else this.ready(bot);
+        sent += this.sql("update decisions set status = 'queued', at = ? where status = 'held' and bot = ? returning id", now(), bot).length;
+        await this.wake(bot, false);
+      } catch (e) { if (!(e instanceof UserError)) throw e; wrong.push(e.message); }
+      if (wrong.length) throw new UserError(wrong.join(" "));
+      if (!sent) throw new UserError("Nothing is waiting to be sent.");
+      return { sent };
     });
   }
   /** The owner's own words, for one channel or for Everything to sort out. `listed` is what was on the screen, so "1-3" means something. */
@@ -628,7 +645,7 @@ export class Center extends DurableObject<Env> {
     });
   }
   /** Takes an answer back while it is waiting, or once a bot has had it for three hours without reporting. */
-  undecide(id: string) { this.sql("delete from decisions where id = ? and (status = 'queued' or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
+  undecide(id: string) { this.sql("delete from decisions where id = ? and (status in ('held', 'queued') or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
   /** A test can be asked for before the channel listens. It is handed over as soon as it does. */
   async testChannel(name: string): Promise<Result<null>> {
     return this.wrap(() => {
