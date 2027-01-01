@@ -15,8 +15,8 @@ export type Item = {
   /** Kept in this app's own database, not in the queue repo. */ here?: boolean;
   /** Only for a rule or an agent fix a bot proposes. */ suggestion?: Suggestion;
 };
-/** `applies_to` is what a rule helps. `agent` and `file` are where a fix goes. `said` is the owner's own words. */
-export type Suggestion = { kind: "rule" | "agent_fix"; applies_to: string[]; why: string; said: string; topic?: string; agent?: string; file?: string };
+/** `applies_to` is what a rule helps. `agent` and `changes` are what a fix edits. `said` is the owner's own words. */
+export type Suggestion = { kind: "rule" | "agent_fix"; applies_to: string[]; why: string; said: string; topic?: string; agent?: string; changes?: { file: string; before: string; after: string }[] };
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
   person: string; role: string; company: string; profile: string; url: string;

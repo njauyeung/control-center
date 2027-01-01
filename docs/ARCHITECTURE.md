@@ -50,7 +50,7 @@ Queues move from the repo into this app one at a time, under Settings, Queues. U
 
 ## Rules and fixes
 
-Bots use `suggest` without being asked. A `rule` must help more than one agent or kind of work, and ends up in the preferences repo. An `agent_fix` is for exactly one agent, and changes that agent's own file. The app refuses a rule that names only one agent. Neither does anything until the owner approves it, and turning one down needs no bot.
+Bots use `suggest` without being asked, but only while the owner is talking with them. A `rule` must help more than one agent or kind of work, and ends up in the preferences repo. An `agent_fix` is for exactly one agent, and carries the exact edits, shown as a before and after. The app checks them against the agents repo first, and only allows that agent's own folder. The app refuses a rule that names only one agent. Neither does anything until the owner approves it, and turning one down needs no bot.
 
 ## Add a bot
 

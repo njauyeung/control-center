@@ -231,6 +231,16 @@ function prefRow(e) {
   return lazy("log-" + e.id, cell(el("h3", {}, dot({ pending: "amber", approved: "green" }[e.status] ?? ""), e.name), el("p", { class: "m s" }, [{ pending: "Not decided", approved: "Permanent" }[e.status] ?? e.status, [e.bot, e.sub].filter(Boolean).join(", "), e.task].filter(Boolean).join(" · ")), e.description && el("p", { class: "s" }, e.description)),
     () => el("div", { class: "in" }, entryText(e), el("div", { class: "bar" }, S.queue.some((i) => i.agent === "preferences" && i.id === e.id) && el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: "preferences", from: "", rag: "" }); open.add("q-preferences"); go("queue"); scrollTo(0, 0); } }, "Decide in the queue"), entryLink(e.id))));
 }
+/** One file's edit, like a pull request: lines that go, then lines that come. Lines that stay the same at either end are left plain. */
+function diff(c) {
+  const a = c.before.split("\n"), b = c.after.split("\n");
+  let top = 0, end = 0;
+  while (top < a.length && top < b.length && a[top] === b[top]) top++;
+  while (end < a.length - top && end < b.length - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const row = (kind, mark, t) => el("div", { class: "d " + kind }, el("span", { class: "sign", "aria-label": { del: "Removed", ins: "Added" }[kind], "aria-hidden": kind ? null : "true" }, mark), el("span", {}, t || " "));
+  return el("div", { class: "diff" }, el("p", { class: "m s file" }, c.file),
+    a.slice(0, top).map((t) => row("", "", t)), a.slice(top, a.length - end).map((t) => row("del", "−", t)), b.slice(top, b.length - end).map((t) => row("ins", "+", t)), end ? a.slice(-end).map((t) => row("", "", t)) : null);
+}
 /** A rule or an agent fix to decide: what it says, who it helps, who raised it, and room for a comment. */
 function prefCard(i) {
   const g = i.suggestion, fix = g?.kind === "agent_fix", e = S.prefs.entries.find((x) => x.id === i.id), key = `${i.agent}/${i.id}`, note = el("textarea", { rows: "2", "aria-label": `Comment on ${i.title}`, placeholder: "Add a comment (optional)" });
@@ -246,8 +256,9 @@ function prefCard(i) {
   return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, el("h3", {}, dot(i.rag), i.title), el("p", { class: "m s" }, [`Sent by ${e ? [e.bot, e.sub].filter(Boolean).join(", ") : name(i.sentBy)}`, day(i.added + "T12:00")].join(" · "))),
     el("div", { class: "acts" }, tap("check", fix ? "Make the change" : "Make permanent", send("approve", "Added to Pending"), "yes"), tap("bin", "Delete", send("skip", "Added to Pending")))),
     i.answer && el("p", { class: "note" }, `${{ ok: "Changed", waiting: "Needs you", failed: "Didn’t work" }[i.answer.status]}: ${i.answer.result}`),
-    e?.description && el("p", {}, e.description), el("div", { class: "post" }, el("p", { class: "m s" }, fix ? "Proposed change" : "Proposed preference"), md(i.draft)),
-    g && el("dl", { class: "facts s" }, [[fix ? "Agent" : "Helps", g.applies_to.join(", ")], fix && ["File", g.file], g.said && ["You said", `“${g.said}”`], ["Why", g.why]].filter(Boolean).map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
+    e?.description && el("p", {}, e.description), el("div", { class: "post" }, el("p", { class: "m s" }, fix ? `Proposed change · ${n(g.changes.length, "edit")} in ${n(new Set(g.changes.map((c) => c.file)).size, "file")}` : "Proposed preference"), md(i.draft)),
+    fix && g.changes.map(diff),
+    g && el("dl", { class: "facts s" }, [[fix ? "Agent" : "Helps", g.applies_to.join(", ")], g.said && ["You said", `“${g.said}”`], ["Why", g.why]].filter(Boolean).map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
     el("div", { class: "edit" }, note, el("div", { class: "foot end" }, only)),
     e && lazy("why-" + i.id, el("h3", { class: "m s" }, "Why this came up"), () => el("div", { class: "in" }, entryText({ ...e, parts: e.parts.filter((p) => !/^proposed/i.test(p.title)) }), el("div", { class: "bar" }, entryLink(e.id)))));
 }

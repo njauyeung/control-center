@@ -60,6 +60,26 @@ export function rag(d: Row, agent: string, added: string, limits: Limits): [stri
   return [age >= t.amber ? "amber" : "green", span];
 }
 
+export type Change = { file: string; before: string; after: string };
+/**
+ * Checks a proposed edit against the files as they are now, so the owner never approves a change to text that isn't there.
+ * `folder` is the agent's own. A shared file would change other agents too.
+ */
+export function checkChanges(list: unknown, folder: string, files: Map<string, string>): Change[] {
+  if (!Array.isArray(list) || !list.length || list.length > 10) throw new Refused("Give 1 to 10 changes, each with the file, the text before and the text after. Nothing was added.");
+  return list.map((c: Row) => {
+    const file = str(c?.file, 300), before = typeof c?.before === "string" ? c.before : "", after = typeof c?.after === "string" ? c.after : "";
+    if (!file.startsWith(folder) || file.includes("..")) throw new Refused(`${file || "A change"} is outside ${folder}. An agent_fix only changes that agent's own files. If a shared file is wrong, send a rule instead. Nothing was added.`);
+    const text = files.get(file);
+    if (!text) throw new Refused(`${file} isn't in the repo, or can't be read. Nothing was added.`);
+    if (!before.trim() || before === after || before.length + after.length > 12_000) throw new Refused("Each change needs the exact text it replaces, and something different after it. To add a line, quote the line above it in both. Nothing was added.");
+    const found = text.split(before).length - 1;
+    if (found !== 1) throw new Refused(`The "before" text appears ${found} times in ${file}. Copy it exactly, and enough of it to appear once. Nothing was added.`);
+    if (scrub(before + after) !== before + after) throw new Refused("Leave email addresses out of the quoted text. Nothing was added.");
+    return { file, before, after };
+  });
+}
+
 export class Work {
   private sql: Sql;
   constructor(sql: Sql) {
@@ -118,6 +138,13 @@ export class Work {
     const details = { ...d.details, ...(typeof v.subject === "string" && { subject: str(v.subject, 500) }) };
     this.sql("update work set data = ?, updated = ? where lane = 'you' and agent = ? and id = ?", JSON.stringify(scrub({ ...d, ...set, details })), now(), agent, id);
   }
+  /** Replaces the edits in a fix the owner asked to have rewritten. */
+  rechange(agent: string, id: string, check: (agent: string) => Change[]) {
+    const r = this.open("you", agent, id), d = JSON.parse(r.data), s = d.details?.suggestion;
+    if (s?.kind !== "agent_fix") throw new Refused("Only an agent fix has changes to files. Nothing was changed.");
+    d.details.suggestion = { ...s, changes: check(s.agent) };
+    this.sql("update work set data = ?, updated = ? where lane = 'you' and agent = ? and id = ?", JSON.stringify(d), now(), agent, id);
+  }
   close(agent: string, id: string, outcome: string, x: { final?: string; subject?: string; note?: string } = {}): boolean {
     const r = this.row("you", agent, id);
     if (!r || r.status === "closed") return false;
@@ -129,7 +156,8 @@ export class Work {
    * A bot's idea for a standing rule, or for a change to one agent. Neither does anything until the owner approves it.
    * A rule has to help more than one agent. What only one agent needs belongs in that agent's own instructions.
    */
-  suggest(sentBy: string, v: Row, agents: string[], limits: Limits): { kind: string; id: string; already: boolean } {
+  suggest(sentBy: string, v: Row, agents: string[], limits: Limits, check: (agent: string) => Change[] = () => []): { kind: string; id: string; already: boolean } {
+    if (v.talking !== true) throw new Refused("Suggestions are only for a live conversation with the owner, not a scheduled run. Carry on without one.");
     const proposal = str(v.proposal, 2000), why = str(v.why, 2000), said = str(v.said, 1000), title = str(v.title, 120), about = [...new Set((Array.isArray(v.applies_to) ? v.applies_to : []).map((x: unknown) => str(x, 80)).filter(Boolean))] as string[];
     if (!title || !proposal || !why || !about.length) throw new Refused("Give a title, the proposal, why it came up and what it applies to. Nothing was added.");
     const named = about.filter((a) => agents.includes(a)), fix = v.kind === "agent_fix";
@@ -141,7 +169,7 @@ export class Work {
       return { kind: v.kind, id: old.id, already: true };
     }
     const id = this.newId("you", agent, title);
-    const suggestion = { kind: fix ? "agent_fix" : "rule", applies_to: about, why, said, ...(fix ? { agent: named[0], file: str(v.file, 200) || `agents/${named[0]}/instructions.md` } : { topic: slug(str(v.topic, 80)) }) };
+    const suggestion = { kind: fix ? "agent_fix" : "rule", applies_to: about, why, said, ...(fix ? { agent: named[0], changes: check(named[0]) } : { topic: slug(str(v.topic, 80)) }) };
     this.put("you", agent, id, ref, scrub({ schema: 1, agent, sent_by: sentBy, title, action: fix ? `Change how ${named[0]} works` : "Make this a rule for every bot", draft: proposal, source: { system: "control-center", ref }, details: { suggestion } }), today(), expiry(agent, v.expires, limits));
     return { kind: suggestion.kind, id, already: false };
   }
@@ -165,6 +193,7 @@ export class Work {
 
   leave(sentBy: string, v: Row, agents: string[], limits: Limits): { to: string; id: string; already: boolean } {
     const from = str(v.from, 80), to = str(v.to, 80), title = str(v.title, 200), action = str(v.action, 4000), ref = str(v.ref, 300);
+    if (JSON.stringify(v).length > 60_000) throw new Refused("That task is too long. Link to the source instead. Nothing was added.");
     if (!title || !action) throw new Refused("Give a title, and an action that says exactly what to do. Nothing was added.");
     if (!agents.includes(to)) throw new Refused(`There is no agent called "${to}". Use one of: ${agents.join(", ")}. Nothing was added.`);
     if (!NAME.test(from) || from === to) throw new Refused("Say which agent this is from. A task goes to another agent. Nothing was added.");
@@ -178,7 +207,7 @@ export class Work {
       if (step > MOST_STEPS) throw new Refused(`This work has already passed through ${MOST_STEPS} agents. Put it in the owner's queue with add_to_queue instead. Nothing was added.`);
     }
     const id = this.newId("bots", to, title), links = str(v.link, 1000);
-    this.put("bots", to, id, ref, scrub({ schema: 1, from, to, sent_by: sentBy, title, action, link: links || null, notes: str(v.notes, 8000) || null, ref: ref || null, parent: str(v.parent, 200) || null, step, urgent: v.urgent === true, once: v.only_once === true, details: {} }), today(), expiry(BOT_LANE, v.expires, limits));
+    this.put("bots", to, id, ref, scrub({ schema: 1, from, to, sent_by: sentBy, title, action, link: links || null, notes: str(v.notes, 8000) || null, ref: ref || null, parent: str(v.parent, 200) || null, step, urgent: v.urgent === true, once: v.only_once === true, details: v.details && typeof v.details === "object" && !Array.isArray(v.details) ? v.details : {} }), today(), expiry(BOT_LANE, v.expires, limits));
     return { to, id, already: false };
   }
   /** Hands a task to one run. The claim it returns is needed to finish it, so a second run of the same bot can't either. */

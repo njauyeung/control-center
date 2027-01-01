@@ -78,9 +78,10 @@ test("an approved item is handed over once with its exact text, and closes itsel
 
 test("ten runs reach for one task at the same moment, and one gets it", async () => {
   assert.deepEqual(await ok("queue-move", { name: "bot-to-bot" }), { moved: 1 });
-  const { id } = await use(grok, "leave_task", { from: "ideas", to: "notes", title: "Race", action: "Do it once", ref: "r" });
+  const { id } = await use(grok, "leave_task", { from: "ideas", to: "notes", title: "Race", action: "Do it once", ref: "r", details: { handle: "sam", expires_at: "2027-01-02T09:00:00-05:00" } });
   const all = await Promise.all(Array.from({ length: 10 }, (_, n) => use(n % 2 ? muse : claude, "claim_task", { agent: "notes", id })));
   const won = all.filter((x) => x.claim);
+  assert.equal(won[0].details.handle, "sam");
   assert.deepEqual([won.length, all.filter((x) => /Leave it/.test(String(x))).length], [1, 9]);
   // Ten bots leaving work together lose nothing either.
   await Promise.all(Array.from({ length: 10 }, (_, n) => use(grok, "leave_task", { from: "ideas", to: "notes", title: "Same title", action: `Number ${n}` })));
@@ -106,18 +107,23 @@ test("only an urgent task wakes a bot", async () => {
 });
 
 test("a suggestion waits for the owner, and turning it down needs no bot", async () => {
-  const s = { title: "Pull five", proposal: "Pull 5 documents, not 10.", why: "It pulled 10.", said: "only five" };
+  const s = { talking: true, title: "Pull five", proposal: "Pull 5 documents, not 10.", why: "It pulled 10.", said: "only five" };
   assert.match(await use(claude, "suggest", { ...s, kind: "rule", applies_to: ["notes"] }), /agent_fix/);
-  assert.match(await use(claude, "suggest", { ...s, kind: "agent_fix", applies_to: ["notes"] }), /until he approves/);
+  const edit = (before: string) => ({ ...s, kind: "agent_fix", applies_to: ["notes"], changes: [{ file: "agents/notes/instructions.md", before, after: "Do it with 5 documents." }] });
+  assert.match(await use(claude, "suggest", { ...edit("Do it."), talking: false }), /live conversation/);
+  assert.match(await use(claude, "suggest", edit("Not there")), /appears 0 times/);
+  assert.match(await use(claude, "suggest", edit("Do it.")), /until he approves/);
   assert.match(await use(muse, "suggest", { ...s, title: "Keep it short", proposal: "Keep reports to one page.", kind: "rule", applies_to: ["everything"], topic: "reports" }), /until he approves/);
   const find = async (agent: string) => (await state()).queue.find((i: any) => i.agent === agent), fix = await find("agent-fixes"), rule = await find("preferences");
-  assert.deepEqual([fix.bot, fix.can, fix.suggestion.file, rule.suggestion.applies_to], ["muse", true, "agents/notes/instructions.md", ["everything"]]);
+  assert.deepEqual([fix.bot, fix.can, fix.suggestion.changes[0].file, rule.suggestion.applies_to], ["muse", true, "agents/notes/instructions.md", ["everything"]]);
   assert.match(await use(muse, "change_item", { agent: "preferences", id: rule.id, close: "approved", reason: "I like it" }), /Only the owner/);
+  const again = [{ file: "agents/notes/instructions.md", before: "Do it.", after: "Do it with only 5 documents." }];
+  assert.equal(await use(muse, "change_item", { agent: "agent-fixes", id: fix.id, changes: again }), "Changed.");
   await ok("decide", { agent: "preferences", id: rule.id, action: "skip" });
   await ok("decide", { agent: "agent-fixes", id: fix.id, action: "approve", text: fix.draft });
   assert.deepEqual(await ok("send-held", {}), { sent: 2 });
   const { decisions } = await use(muse, "get_work", { bot: "muse" });
-  assert.deepEqual(decisions.map((d: any) => [d.agent, d.decision, d.suggestion.agent, d.suggestion.file]), [["agent-fixes", "approve", "notes", "agents/notes/instructions.md"]]);
+  assert.deepEqual(decisions.map((d: any) => [d.agent, d.decision, d.suggestion.agent, d.suggestion.changes]), [["agent-fixes", "approve", "notes", again]]);
   await use(muse, "log_run", { agent: decisions[0].id, status: "ok", summary: "Changed instructions.md" });
   const end = await state();
   assert.deepEqual([end.queue.some((i: any) => /preferences|agent-fixes/.test(i.agent)), end.decided.slice(0, 2).map((c: any) => c.outcome).sort()], [false, ["approved", "rejected"]]);

@@ -8,7 +8,7 @@ import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Lin
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
-import { BOT_LANE, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
+import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -848,7 +848,8 @@ export class Center extends DurableObject<Env> {
       return list.length ? list : "Nothing is open.";
     });
   }
-  changeItem(agent: string, id: string, d: Row) {
+  async changeItem(agent: string, id: string, d: Row): Promise<string> {
+    const check = agent === FIXES && d.changes ? await this.editor(d.changes) : undefined;
     return this.told(() => {
       if (agent !== PREFS && agent !== FIXES) this.own(agent);
       if (d.close) {
@@ -857,13 +858,24 @@ export class Center extends DurableObject<Env> {
         if (!String(d.reason ?? "").trim()) throw new Refused("Say why it is being closed.");
         return this.work.close(agent, id, d.close, { final: d.final_text, note: d.reason }) ? "Closed." : "It isn't open, so there was nothing to close.";
       }
+      if (check) this.work.rechange(agent, id, check);
       this.work.change(agent, id, d);
       return "Changed.";
     });
   }
+  /** Reads the agents repo as it is now, and returns the check for edits to one agent's files. */
+  private async editor(changes: unknown): Promise<(agent: string) => Change[]> {
+    const r = this.repos(), files = r ? await this.download(r.repo, r.token).catch(() => null) : null;
+    return (agent) => {
+      if (!files) throw new Refused("The agents repo couldn't be read just now, so the change can't be checked. Try once more. Nothing was added.");
+      const home = this.get<Scan>("scan")?.agents.find((a) => a.name === agent)?.home || `agents/${agent}/instructions.md`;
+      return checkChanges(changes, home.slice(0, home.lastIndexOf("/") + 1), files);
+    };
+  }
   async suggest(caller: string, d: Row): Promise<string> {
+    const check = d.kind === "agent_fix" && d.talking === true ? await this.editor(d.changes) : undefined;
     let made = { already: true, kind: "", id: "" };
-    const said = this.told(() => { made = this.work.suggest(this.sender(caller, String(d.from ?? "")), d, this.names(), this.limits()); return made.already ? "That suggestion is already waiting for the owner." : "Added to the owner's queue. It changes nothing until he approves it, so carry on as before."; });
+    const said = this.told(() => { made = this.work.suggest(this.sender(caller, String(d.from ?? "")), d, this.names(), this.limits(), check); return made.already ? "That suggestion is already waiting for the owner." : "Added to the owner's queue. It changes nothing until he approves it, so carry on as before."; });
     if (!made.already) await this.notify("queue", made.kind === "rule" ? "Suggested rule" : "Suggested agent fix", String(d.title), "queue");
     return said;
   }

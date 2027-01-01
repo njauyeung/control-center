@@ -9,8 +9,8 @@ export const KEPT = `When a decision has "kept_in": "control-center", its item l
 
 A decision with a "suggestion" is the owner's answer to a rule or an agent fix, and no channel covers it, so do it yourself:
 - approve, kind rule: in the owner's my-preferences repo, add "text" to the matching file in preferences/, and add an entry to logs/ from TEMPLATE.md with status approved, using "why" and "said". If it contradicts a rule already there, change nothing, report waiting and give both.
-- approve, kind agent_fix: make that change in "file" in the my-agents repo, and nothing else. Edit the line it replaces instead of adding a second one that disagrees. Don't touch my-preferences.
-- revise: rewrite the proposal as "note" asks and save it with change_item as the draft.
+- approve, kind agent_fix: in the my-agents repo, make exactly the "changes" listed, in one commit: in each file, replace "before" with "after". If any "before" is no longer there word for word, change nothing, report waiting and say which. Don't touch my-preferences.
+- revise: rewrite the proposal as "note" asks and save it with change_item as the draft. For an agent_fix, send the new "changes" with it.
 Work in any "note" that comes with an approval. Commit to main, and say in log_run which file changed.`;
 
 /** For work one agent leaves another. */

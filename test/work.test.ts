@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { LIMITS, Refused, today, Work } from "../src/work.ts";
+import { checkChanges, LIMITS, Refused, today, Work } from "../src/work.ts";
 
 /** The real SQL, on a database in memory. */
 function open() {
@@ -75,18 +75,33 @@ test("items for the owner are checked together, cleaned and coloured by age", ()
 });
 
 test("what one agent needs is a fix, and what several need is a rule", () => {
-  const { work } = open(), s = (x: object) => work.suggest("claude", { title: "Pull five documents", proposal: "Pull 5 documents, not 10.", why: "It pulled 10.", ...x }, agents, LIMITS);
+  const { work } = open(), s = (x: object) => work.suggest("claude", { talking: true, title: "Pull five documents", proposal: "Pull 5 documents, not 10.", why: "It pulled 10.", ...x }, agents, LIMITS, (a) => [{ file: `agents/${a}/instructions.md`, before: "10", after: "5" }]);
+  refused(() => s({ kind: "rule", applies_to: ["everything"], talking: false }), /live conversation/);
   refused(() => s({ kind: "rule", applies_to: ["jobs"] }), /agent_fix/);
   refused(() => s({ kind: "agent_fix", applies_to: ["jobs", "ideas"] }), /exactly one agent/);
   refused(() => s({ kind: "agent_fix", applies_to: ["everything"] }), /exactly one agent/);
   const fix = s({ kind: "agent_fix", applies_to: ["jobs"] });
   const rule = s({ kind: "rule", applies_to: ["everything"], topic: "Saving files" });
-  assert.deepEqual(work.items(LIMITS).map((i) => [i.agent, i.suggestion!.kind, i.suggestion!.file ?? i.suggestion!.topic, i.expires]).sort(), [["agent-fixes", "agent_fix", "agents/jobs/instructions.md", ""], ["preferences", "rule", "saving-files", ""]]);
+  assert.deepEqual(work.items(LIMITS).map((i) => [i.agent, i.suggestion!.kind, i.suggestion!.changes?.[0].file ?? i.suggestion!.topic, i.expires]).sort(), [["agent-fixes", "agent_fix", "agents/jobs/instructions.md", ""], ["preferences", "rule", "saving-files", ""]]);
   assert.ok(s({ kind: "agent_fix", applies_to: ["jobs"] }).already);
   work.close("agent-fixes", fix.id, "rejected");
   refused(() => s({ kind: "agent_fix", applies_to: ["jobs"] }), /turned this down/);
   work.close("preferences", rule.id, "approved");
   assert.ok(s({ kind: "rule", applies_to: ["everything"] }).already);
+});
+
+test("an edit has to match the file as it is, inside that agent's own folder", () => {
+  const files = new Map([["agents/jobs/instructions.md", "Pull 10 documents.\nSave them.\nSave them."], ["skills/shared.md", "Pull 10 documents."]]);
+  const c = (x: object) => checkChanges([{ file: "agents/jobs/instructions.md", before: "Pull 10 documents.", after: "Pull 5 documents.", ...x }], "agents/jobs/", files);
+  assert.equal(c({})[0].after, "Pull 5 documents.");
+  refused(() => c({ before: "Pull ten documents." }), /appears 0 times/);
+  refused(() => c({ before: "Save them." }), /appears 2 times/);
+  refused(() => c({ file: "skills/shared.md" }), /own files/);
+  refused(() => c({ file: "agents/jobs/../../skills/shared.md" }), /own files/);
+  refused(() => c({ file: "agents/jobs/made-up.md" }), /isn't in the repo/);
+  refused(() => c({ after: "Pull 10 documents." }), /something different/);
+  refused(() => c({ after: "Ask sam@example.com" }), /email addresses/);
+  refused(() => checkChanges([], "agents/jobs/", files), /1 to 10/);
 });
 
 test("old items expire, unless they were answered or started", () => {
