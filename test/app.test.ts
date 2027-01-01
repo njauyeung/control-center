@@ -405,6 +405,19 @@ test("Grok Bot signs in on the same connector and gets its own tools", async () 
   await grok.close();
 });
 
+test("ChatGPT signs in from its own address and is told apart from Claude", async () => {
+  for (const back of ["https://chatgpt.com/connector/oauth/abc123", "https://chatgpt.com/connector_platform_oauth_redirect"]) {
+    const key = await connect(app.url, PASSWORD, back), gpt = new Client({ name: "ChatGPT", version: "1" });
+    await gpt.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+    const { tools } = await gpt.listTools(), only = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name);
+    assert.ok(tools.some((t) => t.name === "get_work") && !tools.some((t) => t.name === "save_job"));
+    assert.ok(["list_agents", "get_agent", "get_health", "read_queue"].every((t) => only.includes(t)) && !only.includes("get_work"));
+    await gpt.callTool({ name: "list_agents", arguments: {} });
+    await gpt.close();
+  }
+  assert.ok((await state()).bots.find((b: any) => b.id === "chatgpt").seen);
+});
+
 test("each Grok bot reports its own list without erasing the others", async () => {
   const save = (reporter: string, name: string, b = "grok-bot") => bot.callTool({ name: "save_routines", arguments: { reporter, routines: [{ name, bot: b, enabled: true }] } });
   await save("Events", "Luma scan"); await save("LinkedIn", "Old"); await save("LinkedIn", "Comments");

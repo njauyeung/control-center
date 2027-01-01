@@ -67,7 +67,8 @@ export class Center extends DurableObject<Env> {
       create table if not exists seen(bot text primary key, at text not null);
       create table if not exists tries(who text not null, at integer not null);
     `);
-    if (!this.one("select 1 from bots")) BOTS.forEach((b, i) => this.sql("insert into bots(id, name, kind, home, pos) values(?,?,'',?,?)", b.id, b.name, b.home, i));
+    // A bot this app learned about later is added to the ones already here.
+    for (const b of BOTS) this.sql("insert or ignore into bots(id, name, kind, home, pos) values(?,?,'',?,(select coalesce(max(pos), -1) + 1 from bots))", b.id, b.name, b.home);
     // The first version had one Claude task for messages. It becomes the runner once its instructions are updated.
     const old = this.one("select url, key from bots where id = 'claude' and url is not null");
     if (old) {

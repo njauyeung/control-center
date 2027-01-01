@@ -1,0 +1,13 @@
+import { collect } from "../shared.ts";
+import { QUEUE } from "../../tools.ts";
+import type { Adapter } from "../types.ts";
+
+export const chatgpt: Adapter = {
+  id: "chatgpt", name: "ChatGPT", home: "https://chatgpt.com/plugins", starts: "check-in",
+  signsInFrom: ["chatgpt.com", "openai.com"],
+  tools: ["get_work", ...QUEUE, "log_run", "save_report", "report_problem", "save_routines", "list_agents", "get_agent", "get_health"],
+  setup: {
+    hello: "@Control Center Call list_agents and tell me how many agents I have. Then call log_run with agent \"chatgpt\", status ok and the summary \"ChatGPT is connected\". If you can't see log_run or aren't allowed to use it, say so plainly.",
+    work: `@Control Center ${collect("chatgpt")}`,
+  },
+};

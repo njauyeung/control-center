@@ -540,6 +540,13 @@ const V = {
             t && el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[t.status] ?? "amber"), late ? "The test is saved. It runs as soon as Everything connects." : { queued: "Waiting for Duet to pick it up.", started: "Picked up. Waiting for its answer.", ok: "It woke up and answered.", failed: `Didn’t work: ${t.result}`, waiting: t.result }[t.status])))];
       },
       "grok-bot": (b) => [el("ol", { class: "steps" }, step("In the Grok bot you want to see, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")), step("Send it this, so its schedules show here.", T["grok-bot"].report), step("In one bot, send this. It makes the routine this app will wake.", T["grok-bot"].work), paste(b), prove(b)), el("p", { class: "m s" }, "Schedules belong to each Grok bot, so do steps 1 and 2 in every bot you want to see.")],
+      chatgpt: (b) => [el("ol", { class: "steps" },
+        el("li", {}, "On a computer, open ChatGPT’s Plugins page, press the plus button, then Add custom MCP server. Name it Control Center and paste this as the Server URL.", el("pre", { style: "margin:8px 0" }, mcp), el("div", { class: "bar", style: "margin:8px 0" }, copy(mcp, "Copy address"), link(b.home, "Open Plugins"))),
+        el("li", {}, "Choose OAuth and leave any client ID or secret empty. Accept the warning, then press Create as a plugin and install it."),
+        el("li", {}, "Sign in with your Control Center password. The page will name chatgpt.com."),
+        step("Send this in a new chat. It shows whether your plan lets ChatGPT report back, or only read.", T.chatgpt.hello),
+        step("Press Test it below, then send this. Send it again whenever you want ChatGPT to collect its work.", T.chatgpt.work), prove(b)),
+        el("p", { class: "m s" }, "ChatGPT may ask you to confirm each time it saves something. After this app gets new tools, open the plugin’s settings in ChatGPT and refresh it.")],
       muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };
     const C = B("claude"), c = C.linked && C, test = S.jobRuns.find((r) => !r.job && r.bot === "claude");

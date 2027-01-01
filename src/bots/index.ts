@@ -1,4 +1,5 @@
 /** Every bot this app knows. To add one, copy a folder, then list it here. */
+import { chatgpt } from "./chatgpt/index.ts";
 import { claude } from "./claude/index.ts";
 import { duet } from "./duet/index.ts";
 import { grokBot } from "./grok-bot/index.ts";
@@ -7,7 +8,7 @@ import type { Adapter } from "./types.ts";
 import { QUEUE, type ToolName } from "../tools.ts";
 
 export type { Bot } from "./types.ts";
-export const BOTS: Adapter[] = [claude, duet, grokBot, muse];
+export const BOTS: Adapter[] = [claude, duet, grokBot, muse, chatgpt];
 /** Who runs an agent when the agents repo doesn't say. */
 export const FALLBACK_BOT = duet.id;
 /** Starts every key made in Settings, so the connector can tell it from a sign-in. */

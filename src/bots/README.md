@@ -7,6 +7,7 @@ One connector, one folder per bot. Every bot connects to the same address, `/mcp
 | [`claude/`](claude/README.md) | This app sends it the job | Sign-in from claude.ai | Built. Owner is testing |
 | [`grok-bot/`](grok-bot/README.md) | This app wakes it, then it collects | Sign-in from cursor.com | Shared side built. Not tried on the real bot |
 | [`duet/`](duet/README.md) | Everything, its main channel, keeps a call open and passes work to the others | Shares Claude's sign-in, and says it is listening as Everything | Built. Wake-up test on a real channel is next |
+| [`chatgpt/`](chatgpt/README.md) | It collects when asked, or from a scheduled task | Sign-in from chatgpt.com | Shared side built. Not tried on a real account |
 | [`muse/`](muse/README.md) | It checks in twice a day and collects | Its own key | Shared side built. Not tried on the real bot |
 
 **Are you one of these bots, here to finish your side? Follow [BUILD.md](BUILD.md).**
