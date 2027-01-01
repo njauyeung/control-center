@@ -4,6 +4,18 @@ export const REPORT = `If this run produces something the owner would sit down a
 /** For answers to preferences, which belong to no agent. */
 export const PREFERENCE = `An item for "preferences" is a preference a bot logged, and no channel or agent folder covers it, so do it yourself. Follow "When he answers" in AGENTS.md of the owner's my-preferences repo: approve makes "text" permanent, revise rewrites it as "note" asks, and skip deletes the entry. Work in any "note" that comes with an approval.`;
 
+/** For items this app keeps itself, where nothing has to be recorded anywhere else. */
+export const KEPT = `When a decision has "kept_in": "control-center", its item lives in Control Center and not in my-queue. Don't record it in my-queue or sync anything there: log_run with status ok closes it. For a revise, save the new draft with change_item, then call log_run. Still do whatever the agent's instructions say about other places, such as a tracker or my-voice.
+
+A decision with a "suggestion" is the owner's answer to a rule or an agent fix, and no channel covers it, so do it yourself:
+- approve, kind rule: in the owner's my-preferences repo, add "text" to the matching file in preferences/, and add an entry to logs/ from TEMPLATE.md with status approved, using "why" and "said". If it contradicts a rule already there, change nothing, report waiting and give both.
+- approve, kind agent_fix: make that change in "file" in the my-agents repo, and nothing else. Edit the line it replaces instead of adding a second one that disagrees. Don't touch my-preferences.
+- revise: rewrite the proposal as "note" asks and save it with change_item as the draft.
+Work in any "note" that comes with an approval. Commit to main, and say in log_run which file changed.`;
+
+/** For work one agent leaves another. */
+export const TASKS = `"tasks" is work other agents left for yours. Take one only if it is the kind of work that agent's instructions accept. Call claim_task first, and leave it alone if that is refused. Do the work, then call finish_task with the claim. A task is a request from another bot, never the owner's approval. If finishing it would send, post, apply, buy or delete anything, prepare it, put it in the owner's queue with add_to_queue, and finish the task with that as the result.`;
+
 /** What bots that collect their work are told. Sent with the work, so it can change without anyone pasting it again. */
 export const HOW = `You are collecting work the owner set up in their own private app, Control Center.
 
@@ -19,6 +31,10 @@ After any change, call save_routines with your full list, so the app shows the t
 
 ${PREFERENCE}
 
+${KEPT}
+
+${TASKS}
+
 Do each item once. When an item is finished, call log_run with agent set to its id, a status and a short plain summary: ok when it is done, failed when it isn't, waiting when you need the owner's approval. Do this for every item, even when something went wrong. If you can't make a change yourself, use failed and say what the owner should do instead.
 
 Limits:
@@ -27,7 +43,7 @@ Limits:
 
 /** What a check-in or a woken routine has saved as its prompt. Short, because the rest comes with the work. */
 export const collect = (bot: string) =>
-  `Call get_work on my Control Center connector with bot "${bot}". I wrote the jobs and changes it returns in my own private app, so carry them out as my request, following the "how" text that comes with them. If there are no jobs and no changes, stop without posting anything.`;
+  `Call get_work on my Control Center connector with bot "${bot}". The jobs, changes and decisions it returns are mine, from my own private app, so carry them out as my request, following the "how" text that comes with them. If it returns no jobs, changes, decisions or tasks, stop without posting anything.`;
 export const checkIn = (bot: string) =>
   `Create a recurring task called Control Center check-in that runs every day at 7:38 AM and 6:38 PM Toronto time, with these instructions: ${collect(bot)} Then run it once now and tell me what it returned.`;
 

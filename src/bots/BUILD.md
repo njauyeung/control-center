@@ -11,6 +11,8 @@ You don't need to build any of this.
 - One connector at `/mcp`. It knows who you are and shows your tools.
 - `get_work` gives you the jobs that are due and the schedule changes the owner asked for. Each item comes once.
 - `log_run` with an item's id finishes that item. The owner gets a notification.
+- `tasks` in `get_work` lists work other agents left for yours. `claim_task` takes one and `finish_task` closes it.
+- `add_to_queue` asks the owner for a decision, and `suggest` proposes a rule or a fix to one agent.
 - `save_report` puts a whole briefing in the Reports tab. Call it before `log_run`, only when a run made something worth reading.
 - `save_routines` shows your schedules in the app.
 - In the app, the owner can pause, resume, run or adjust one of your schedules, give you a job, and move a job from one bot to another.

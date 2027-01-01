@@ -9,6 +9,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 
 - `worker.ts` is the only way in: sign-in, page, API and connector sign-in.
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
+- `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -22,7 +23,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 1. **Vendor details stay in that bot's folder in `src/bots/`.** When a vendor changes something, nothing else has to.
 2. **Use official routes only.** No copied cookies or private web addresses. Those break often and can put an account at risk.
 3. **Never call a paid AI API.**
-4. **Files are the source of truth for agents and tasks.** The app reads the repos and never writes to them.
+4. **Everything has one home.** Agents and rules live in the repos. Each queue lives either here or in the queue repo, never both. The app never writes to a repo.
 5. **Bots report and suggest. Only the owner starts things.** No connector tool can turn a job on or start one.
 6. **Keys go in, never out.** The page only learns whether a bot is connected.
 7. **Private things stay out of this repo**, so it can be shared.
@@ -38,6 +39,18 @@ One alarm is set for the next job due. Each job's clock moves on before its run 
 ## Two queues, kept apart
 
 `queues/` waits for the owner. `bot-queues/` is work one bot leaves for another. Only the first can be answered, counted as waiting, alerted on or drawn as an approval on the map. The app only shows the second and points out work that has stopped moving. A task from a bot is a request, never the owner's approval, so anything that sends or posts still goes through the first queue.
+
+## Where a queue lives
+
+Queues move from the repo into this app one at a time, under Settings, Queues. Until one moves, its tools here refuse and name the repo. Once it has, its files in the repo are only read to bring in something a bot still wrote there. A new agent with no folder in the queue repo starts here.
+
+- **Claims.** `claim_task` returns a claim, and only that claim can finish the task. Work left unfinished for three hours goes back once. A second time, or when the task says it must only happen once, the owner decides.
+- **Answers.** An item kept here closes when its bot reports `ok`. Nothing else has to be recorded.
+- **Archive.** Once a day a GitHub Action in the queue repo collects finished work from `/archive`, commits it to `history/` and `bot-history/`, and says what it saved. Until it does, the app keeps it. Its key can do nothing else.
+
+## Rules and fixes
+
+Bots use `suggest` without being asked. A `rule` must help more than one agent or kind of work, and ends up in the preferences repo. An `agent_fix` is for exactly one agent, and changes that agent's own file. The app refuses a rule that names only one agent. Neither does anything until the owner approves it, and turning one down needs no bot.
 
 ## Add a bot
 

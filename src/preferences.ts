@@ -1,11 +1,12 @@
 /** Reads the preferences repo: what bots have logged, and what they now follow. */
 import { front, type Item, readQueues } from "./scan.ts";
+import { PREFS } from "./work.ts";
 
 export type Entry = { id: string; name: string; description: string; bot: string; sub: string; task: string; status: string; parts: { title: string; text: string }[] };
 export type Preferences = { entries: Entry[]; rules: { name: string; title: string; text: string }[] };
 const KEEP = 200;
 /** Where undecided preferences sit in the queue. */
-export const PREFS = "preferences";
+export { PREFS } from "./work.ts";
 
 /** Entries still to decide that nobody has put in the queue repo yet, as queue items, so none is missed. */
 export function undecided(p: Preferences | null, queue: Item[]): Item[] {
