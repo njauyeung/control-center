@@ -3,10 +3,11 @@ import { DurableObject } from "cloudflare:workers";
 import { fire, readRanOn, RUNNER_PROMPT, RUNNER_VERSION, TEST } from "./bots/claude/start.ts";
 import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.ts";
 import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
-import { HOW, REPORT, testFor } from "./bots/shared.ts";
+import { HOW, REPORT, testFor, TALK } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
+import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
 import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
 import { untar } from "./tar.ts";
@@ -32,6 +33,8 @@ const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const MINUTE = 60_000, REPORT_MAX = 100_000;
 /** Marks a run that fixes a problem, followed by which one. */
 const FIX = "fix:";
+/** Names the run that carries the owner's message to Claude. */
+const CHAT = "chat";
 /** Marks a job made from a step on the workflow map, followed by which one. */
 const STEP = "step:";
 /** Moves every queue that is still in the repo. */
@@ -41,6 +44,7 @@ export const ARCHIVE = "archive";
 
 export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
+  private chat!: Chat;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
@@ -67,6 +71,7 @@ export class Center extends DurableObject<Env> {
       create table if not exists seen(bot text primary key, at text not null);
       create table if not exists tries(who text not null, at integer not null);
     `);
+    this.chat = new Chat((q, ...a) => this.sql(q, ...a));
     // A bot this app learned about later is added to the ones already here.
     for (const b of BOTS) this.sql("insert or ignore into bots(id, name, kind, home, pos) values(?,?,'',?,(select coalesce(max(pos), -1) + 1 from bots))", b.id, b.name, b.home);
     // The first version had one Claude task for messages. It becomes the runner once its instructions are updated.
@@ -304,7 +309,7 @@ export class Center extends DurableObject<Env> {
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
-      steps: this.steps(jobs),
+      steps: this.steps(jobs), chat: this.chat.list(), reach: this.reach(),
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
       tasks: this.tasks(), decided: [...this.work.closed("you"), ...(q?.decided ?? [])], done: [...this.work.closed("bots"), ...(q?.done ?? [])],
       homes: this.homes(q), archived: this.get<string>("archived") ?? "", archiveKey: !!this.one("select 1 from keys where bot = ?", ARCHIVE),
@@ -658,7 +663,7 @@ export class Center extends DurableObject<Env> {
   }
   /** Claude can't collect work, so one run is started with every answer that is waiting for it. */
   private async answerClaude() {
-    const decisions = this.takeDecisions("bot", "claude");
+    const decisions = this.takeDecisions("bot", "claude").filter((d) => d.decision !== MESSAGE);
     try {
       await this.start({ id: "answers", name: "Your answers", bot: "claude", model: "sonnet", on: false, origin: "", when: checkWhen({}), context: "", instructions: `${HOW}\n\nThis run has only decisions. Report each one with log_run and its own id, then finish the run itself as usual.\n\n${JSON.stringify({ decisions })}` }, "you");
     } catch (e) {
@@ -684,6 +689,57 @@ export class Center extends DurableObject<Env> {
       return null;
     });
   }
+  // Chat ---------------------------------------------------------------------------
+
+  /** Who the owner can write to now, and what to do about the ones they can't. */
+  private reach() {
+    return this.bots().map((b) => {
+      const a = adapter(b.id), can = b.id === "duet" ? !!this.ear(HUB).tested : a?.starts === "now" ? b.linked && !!b.tested : !!b.seen;
+      return { id: b.id, name: b.name, can, starts: a?.starts ?? "check-in" };
+    });
+  }
+  /** Sends the same words to each bot picked. One that can't be reached is marked, and doesn't stop the others. */
+  async say(d: Row): Promise<Result<{ sent: number }>> {
+    return this.wrap(async () => {
+      const text = String(d.text ?? "").trim(), agent = String(d.agent ?? ""), to = [...new Set(Array.isArray(d.to) ? d.to.map(String) : [])], can = new Map(this.reach().map((b) => [b.id, b]));
+      if (!text) throw new UserError("Write a message first.");
+      if (text.length > LONGEST) throw new UserError(`That is ${text.length.toLocaleString("en")} characters. The most is ${LONGEST.toLocaleString("en")}.`);
+      if (!to.length) throw new UserError("Pick who it goes to.");
+      for (const b of to) if (!can.get(b)?.can) throw new UserError(`${can.get(b)?.name ?? b} isn't set up yet. Connect it in Settings first.`);
+      if (agent && (to.length > 1 || !this.snapshot().agents.some((a) => a.name === agent && a.bot === to[0]))) throw new UserError("Pick one bot, and one of its own agents.");
+      const before = new Map(to.map((b) => [b, JSON.stringify(this.chat.earlier(b))])), id = this.chat.add(YOU, text, "", agent);
+      for (const b of to) this.sql("insert into decisions values(?,?,?,'',?,?,'',?,?,?,?,'queued','')", crypto.randomUUID().slice(0, 8), b, agent || HUB, short(text, 80), MESSAGE, id, text, before.get(b), now());
+      const wrong = await Promise.all(to.map(async (b) => {
+        try { if (b === "claude") await this.askClaude(); else await this.wake(b, false); } catch (e) {
+          if (!(e instanceof UserError)) throw e;
+          // Work for a bot that couldn't be woken still waits for it. Claude is sent its work, so that one is over.
+          this.sql("update decisions set status = iif(bot = 'claude', 'failed', status), result = ? where subject = ? and bot = ? and action = ?", short(e.message, 300), id, b, MESSAGE);
+          return 1;
+        }
+        return 0;
+      }));
+      return { sent: wrong.filter((x) => !x).length };
+    });
+  }
+  /** Claude can't collect messages, so each one starts a run. */
+  private async askClaude() {
+    const decisions = this.takeDecisions("bot", "claude", MESSAGE);
+    await this.start({ id: CHAT, name: "Your message", bot: "claude", model: "sonnet", on: false, origin: "", when: checkWhen({}), context: "", instructions: `${TALK}\n\nAnswer each message below by its own id, then finish the run itself with log_run as usual.\n\n${JSON.stringify({ decisions })}` }, "you");
+  }
+  /** A bot's answer. It may send more than one, for example when a longer job is done. */
+  async reply(caller: string, id: string, text: string, status: string): Promise<string> {
+    const d = this.one("select * from decisions where id = ? and action = ?", id, MESSAGE);
+    if (!d) return "There is no message with that id. Use the id that came with it.";
+    if (caller !== d.bot && !(caller === "claude" && d.bot === "duet")) return "That message was for another bot.";
+    if (!text.trim()) return "Write an answer.";
+    const name = this.bots().find((b) => b.id === d.bot)?.name ?? d.bot;
+    this.chat.add(d.bot, text.trim(), id, d.agent === HUB ? "" : d.agent);
+    this.sql("update decisions set status = ?, result = '', at = ? where id = ?", status, now(), id);
+    await this.notify("replies", status === "waiting" ? `${name} has a question` : status === "failed" ? `${name} couldn't do it` : `${name} replied`, text.trim(), "chat");
+    return "Sent.";
+  }
+  read() { this.chat.read(); }
+
   /** Takes an answer back while it is waiting, or once a bot has had it for three hours without reporting. */
   undecide(id: string) { this.sql("delete from decisions where id = ? and (status in ('held', 'queued') or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
   /** A test can be asked for before the channel listens. It is handed over as soon as it does. */
@@ -697,6 +753,12 @@ export class Center extends DurableObject<Env> {
   }
   private async finishDecision(id: string, status: string, result: string): Promise<string> {
     const d = this.one("select * from decisions where id = ?", id)!;
+    // Some bots don't have reply yet, so a summary counts as the answer unless one was already sent.
+    if (d.action === MESSAGE) {
+      if (!this.chat.replied(id)) return this.reply(d.bot, id, result || (status === "ok" ? "Done." : "No reason was given."), status);
+      this.sql("update decisions set status = ? where id = ?", status, id);
+      return "Recorded.";
+    }
     if (d.action === "test") {
       if (status === "ok" && !result.includes(d.text)) [status, result] = ["failed", "It answered, but without the code it was sent."];
       if (status === "ok" && this.one("select state from channels where name = ?", d.agent)?.state === "can't wait") [status, result] = ["failed", "It answered, but it can't stay connected, so it won't wake up by itself."];
@@ -712,10 +774,10 @@ export class Center extends DurableObject<Env> {
     }
     return "Recorded.";
   }
-  private takeDecisions(by: "bot" | "agent", who: string) {
-    const list = this.sql(`select * from decisions where ${by} = ? and status = 'queued' order by at`, who);
+  private takeDecisions(by: "bot" | "agent", who: string, only = "") {
+    const list = this.sql(`select * from decisions where ${by} = ?1 and status = 'queued' and (?2 = '' or action = ?2) order by at`, who, only);
     for (const d of list) this.sql("update decisions set status = 'started', at = ? where id = ?", now(), d.id);
-    return list.map((d) => ({ id: d.id, ...((d.agent !== HUB || d.action !== "instruction") && { [d.bot === "duet" ? "channel" : "agent"]: d.agent }), ...(d.item && { item: d.item }), title: d.title, decision: d.action, ...(d.subject && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && (d.action === "instruction" ? { listed: JSON.parse(d.shown) } : { shown: d.shown })), ...(d.item && this.work.has(d.agent, d.item) && { kept_in: "control-center", ...this.about(d.agent, d.item) }) }));
+    return list.map((d) => ({ id: d.id, ...((d.agent !== HUB || !["instruction", MESSAGE].includes(d.action)) && { [d.bot === "duet" ? "channel" : "agent"]: d.agent }), ...(d.item && { item: d.item }), ...(d.action !== MESSAGE && { title: d.title }), decision: d.action, ...(d.subject && d.action !== MESSAGE && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && (d.action === MESSAGE ? { earlier: JSON.parse(d.shown) } : d.action === "instruction" ? { listed: JSON.parse(d.shown) } : { shown: d.shown })), ...(d.item && this.work.has(d.agent, d.item) && { kept_in: "control-center", ...this.about(d.agent, d.item) }) }));
   }
 
   /** What a bot needs to carry out an approved suggestion without looking anything up. */
@@ -789,6 +851,7 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
+    this.chat.clean(before(180 * 24 * 60));
     // Answers to queue items are kept for good. Tests and instructions aren't.
     this.sql("delete from decisions where item = '' and at < ?", before(120 * 24 * 60));
     for (const t of this.work.release()) await this.notify("problems", `${t.agent} didn't finish a task`, `${t.title}. Check what was done, then put it back or cancel it on the Queue page.`, "queue");
@@ -906,7 +969,7 @@ export class Center extends DurableObject<Env> {
   /** Everything you wrote or that happened here. Never includes keys, tokens or phones. */
   backup() {
     return { app: "control-center", version: 1, made: now(), jobs: this.jobs().map(({ next, ...j }) => j), breaks: this.sql("select opened, agent, what, fix, fixed, came_back from breaks order by id"),
-      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), reports: this.sql("select at, bot, agent, title, body from reports order by at"), steps: this.steps().map(({ job, id, ...s }) => s), work: this.work.backup(), here: this.here(), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
+      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), reports: this.sql("select at, bot, agent, title, body from reports order by at"), steps: this.steps().map(({ job, id, ...s }) => s), work: this.work.backup(), chat: this.chat.backup(), here: this.here(), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
   }
   /** Adds the jobs and problems that aren't here already. Restored jobs stay off, and nothing here is overwritten. */
   async restore(d: Row): Promise<Result<{ jobs: number; breaks: number; reports: number }>> {
@@ -937,6 +1000,7 @@ export class Center extends DurableObject<Env> {
         if (typeof s?.name !== "string" || typeof s.what !== "string" || !Array.isArray(s.inputs) || had.has(s.name.toLowerCase())) continue;
         this.sql("insert into steps values(?,?,?,?,?,?)", crypto.randomUUID().slice(0, 8), short(s.name, 80), this.bots().some((b) => b.id === s.bot) ? s.bot : "claude", JSON.stringify(s.inputs.map(String)), s.what.slice(0, 30_000), now());
       }
+      for (const m of Array.isArray(d.chat) ? d.chat : []) this.chat.restore(m);
       for (const r of Array.isArray(d.work) ? d.work : []) this.work.restore(r);
       // Without this, a restored queue would be read from the repo as well.
       if (Array.isArray(d.here)) this.set("here", [...new Set([...this.here(), ...d.here.filter((n: unknown) => typeof n === "string")])]);
@@ -1038,6 +1102,11 @@ export class Center extends DurableObject<Env> {
     if (!r.job) {
       if (status === "ok") { this.sql("insert into links values(?,'','',?) on conflict(bot) do update set tested = excluded.tested", r.bot, now()); if (claude) this.set("runner-version", RUNNER_VERSION); }
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${who} is ready` : `The ${who} test failed`, summary, "settings");
+      return "Recorded.";
+    }
+    if (r.job === CHAT) {
+      // Its replies came by themselves. This only catches a run that ended without one.
+      for (const d of this.sql("select id from decisions where bot = 'claude' and action = ? and status = 'started' and at <= ?", MESSAGE, r.at)) await this.reply("claude", d.id, summary || "It finished without an answer.", status);
       return "Recorded.";
     }
     if (r.job.startsWith(FIX)) {

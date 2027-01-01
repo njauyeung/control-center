@@ -10,6 +10,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `worker.ts` is the only way in: sign-in, page, API and connector sign-in.
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
 - `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
+- `chat.ts` keeps what the owner and the bots write to each other.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -47,6 +48,12 @@ Queues move from the repo into this app one at a time, under Settings, Queues. U
 - **Claims.** `claim_task` returns a claim, and only that claim can finish the task. Work left unfinished for three hours goes back once. A second time, or when the task says it must only happen once, the owner decides.
 - **Answers.** An item kept here closes when its bot reports `ok`. Nothing else has to be recorded.
 - **Archive.** Once a day a GitHub Action in the queue repo collects finished work from `/archive`, commits it to `history/` and `bot-history/`, and says what it saved. Until it does, the app keeps it. Its key can do nothing else.
+
+## Chat
+
+The owner writes once, to one bot, several or all. Each bot gets its own copy as a decision called `message`, so it travels the way answers do and no bot needs a new prompt. It answers with `reply`, or with `log_run` if it hasn't got that tool yet. With each message a bot gets the last few things it and the owner said, and never what another bot said. A message is the owner's request, but it approves nothing it doesn't name.
+
+Claude starts a run for each message, Duet and Grok Bot are woken, and Muse and ChatGPT collect theirs.
 
 ## Rules and fixes
 

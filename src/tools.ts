@@ -14,7 +14,7 @@ const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHin
 
 /** For the queues kept in this app. Every bot gets these. */
 export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task"] as const;
-export type ToolName = (typeof QUEUE)[number] | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = (typeof QUEUE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
@@ -33,6 +33,15 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       reporter: z.string().default("").describe("Only for Grok Bot: your own bot's name, the same one you use in save_routines"),
     }),
   }, async (a) => text(await center.getWork(bot === "claude" ? a.bot : bot, a.reporter.trim()))),
+
+  reply: ({ server, center, bot }) => server.registerTool("reply", {
+    title: "Answer the owner", annotations: write,
+    description: "Answer a message the owner sent you from the chat page in Control Center. It shows there as your reply. Send another with the same id later if a longer job finishes.",
+    inputSchema: z.object({
+      id: z.string().describe("The id that came with the message"), text: z.string().describe("Your whole answer, in markdown. Short and plain"),
+      status: z.enum(["ok", "waiting", "failed"]).default("ok").describe("ok: answered or done. waiting: you need something from him first. failed: you couldn't do it"),
+    }),
+  }, async (a) => text(await center.reply(bot, a.id, a.text, a.status))),
 
   save_job: ({ server, center }) => server.registerTool("save_job", {
     title: "Suggest a job", annotations: write,

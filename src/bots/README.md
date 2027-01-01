@@ -30,6 +30,7 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 | `list_agents`, `get_agent`, `get_health` | Yes | Yes | Yes | Yes | Built |
 | `wait_for_work` (Duet waits for the owner's answers and instructions) | For Duet | No | Yes | No | Built |
 | `get_work` (collect due jobs, schedule changes and answers to queue items, once each) | No | Yes | No | Yes | Built |
+| `reply` (answer what the owner wrote on the Chat page) | Yes | Yes | Yes | Yes | Built |
 | `save_job` (suggest a job, saved switched off) | Yes | No | No | No | Built |
 
 ## How work moves

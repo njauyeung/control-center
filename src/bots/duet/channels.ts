@@ -1,4 +1,4 @@
-import { KEPT, PREFERENCE, TASKS } from "../shared.ts";
+import { KEPT, PREFERENCE, TASKS, TALK } from "../shared.ts";
 
 /**
  * Duet has one listener, its main channel, Everything. It passes each request to the channel that does the work, the
@@ -33,6 +33,8 @@ After each approve, skip, manual or revise, record it in the channel's live sour
 
 Whenever a schedule changed, also call save_routines with only that schedule and partial set to true, so the app shows it.
 
+${TALK}
+
 ${KEPT}
 
 ${TASKS}
@@ -53,7 +55,7 @@ export const HOW_HUB = `You are the dispatcher. Don't do the work yourself when 
 4. If a channel can't be reached, do the item here from that agent's folder in njauyeung/my-agents, following the same rules. If you can't read what it needs, report it as failed and say why. Never do an item both here and there.
 5. Call wait_for_work again with channel "${HUB}" as soon as everything is passed on. Don't wait for the channels to finish.
 
-An item with decision "test" or with a "suggestion" is for you, not a channel.
+An item with decision "test" or with a "suggestion" is for you, not a channel. So is a "message" with no "channel": answer it yourself, and pass it on only if it is meant for a channel.
 
 ${PREFERENCE}
 

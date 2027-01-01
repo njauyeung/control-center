@@ -444,7 +444,48 @@ function finished() {
   const log = (id, title, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? n(l.length, "item") : "Nothing yet")), () => el("div", {}, l.map(row)));
   return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, log("log-you", "Human Approval", S.decided), log("log-bots", "Bot To Bot", S.done));
 }
+/** Who the next message goes to. The same choice decides whose messages show. */
+const talk = { to: new Set(), agent: "", low: false };
+const coarse = matchMedia("(pointer:coarse)");
+const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
+function chat() {
+  const to = talk.to, all = S.reach.filter((b) => b.can);
+  for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
+  const everyone = all.length > 1 && all.every((b) => to.has(b.id)), one = to.size === 1 ? [...to][0] : "", again = () => go("chat");
+  const pick = (label, on, tap, title) => el("button", { class: "chip", type: "button", "aria-pressed": String(on), disabled: !tap, title, onclick: tap || (() => {}) }, label);
+  const people = el("div", { class: "bar chips", role: "group", "aria-label": "Send to" }, all.length > 1 && pick("All bots", everyone, () => { if (everyone) to.clear(); else all.forEach((b) => to.add(b.id)); talk.agent = ""; again(); }),
+    [...S.reach].sort((a, b) => b.can - a.can).map((b) => pick(b.name, to.has(b.id) && !everyone, b.can && (() => { if (everyone) to.clear(); if (!to.delete(b.id)) to.add(b.id); talk.agent = ""; again(); }), b.can ? HOW_SOON[b.id] : "Not set up yet. Connect it in Settings.")));
+  const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
+  const note = (d) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: "answered", waiting: "has a question", failed: d.note || "couldn’t do it" }[d.status]);
+  const line = (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
+  const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
+    : el("div", { class: "theirs" + (m.seen ? "" : " fresh") }, el("p", { class: "s" }, el("strong", {}, name(m.who)), el("span", { class: "m" }, ` · ${[m.agent, when(m.at)].filter(Boolean).join(" · ")}`)), el("div", { class: "read" }, md(m.body)));
+  const box = el("textarea", { id: "say", rows: "1", "aria-label": "Message", placeholder: everyone ? "Write to all bots" : one ? `Write to ${name(one)}` : to.size ? `Write to ${to.size} bots` : "Pick who it goes to" });
+  box.value = edits.get("chat") ?? "";
+  box.addEventListener("input", () => edits.set("chat", box.value));
+  const go_ = el("button", { class: "ico go", "aria-label": "Send", title: "Send", disabled: !to.size }, icon("send"));
+  const send = act(async () => {
+    if (!box.value.trim() || go_.disabled && !to.size) return box.focus();
+    const r = await api("say", { text: box.value, to: [...to], agent: one ? talk.agent : "" }), missed = to.size - r.sent;
+    edits.delete("chat"); box.value = ""; talk.low = true; await load();
+    if (missed) throw Error("Not every bot could be reached. See the note under your message.");
+  });
+  // A second press while the first is still going would send it twice.
+  let going = false;
+  const once = async (e) => { e.preventDefault(); if (going) return; going = true; go_.disabled = true; await send(); going = false; if (!coarse.matches) $("say")?.focus({ preventScroll: true }); go_.disabled = !to.size; };
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse.matches) once(e); });
+  const mine = one ? S.agents.filter((a) => a.bot === one).map((a) => a.name).sort() : [];
+  const form = el("form", { class: "say", onsubmit: once }, people,
+    mine.length > 1 && el("select", { "aria-label": "Which agent", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, `${name(one)} decides who handles it`), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, `For ${a}`))),
+    el("div", { class: "line2" }, box, go_));
+  const list = el("div", { class: "chat", role: "log", "aria-label": "Messages" }, shown.length ? shown.map(row) : el("p", { class: "m" }, S.chat.length ? "Nothing with them yet." : all.length ? "Pick one bot, several or all of them, and write. Each one answers here." : "No bot is set up yet. Connect one in Settings."));
+  if (S.chat.some((m) => !m.seen) && !document.hidden) { S.chat.forEach((m) => (m.seen = true)); api("chat-read", {}).catch(() => {}); }
+  return [head("Chat", "Write to one bot, several or all. Each sees only its own side.", refresh()), list, form];
+}
+const badge = () => ($nav.querySelector("[data-v=chat] em").hidden = !S.chat.some((m) => !m.seen));
 const V = {
+  chat,
+
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, list = waiting(), red = list.filter((i) => i.rag === "red").length, read = new Date(S.scanned), today = read.toDateString() === new Date().toDateString();
@@ -631,14 +672,22 @@ function go(to) {
   clearTimeout(poll);
   $nav.hidden = false;
   // A map keeps its place when the page redraws itself.
+  const typing = document.activeElement?.id === "say" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null, low = !$main.querySelector(".say") || talk.low || innerHeight + scrollY > document.documentElement.scrollHeight - 80;
   const was = new Map([...document.querySelectorAll(".flow")].map((e) => [e.parentElement.id, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
   document.querySelectorAll(".flow").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
+  badge();
+  if (view === "chat") {
+    if (typing) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
+    // Stay at the newest message, unless you scrolled up to read.
+    if (low) scrollTo(0, document.documentElement.scrollHeight);
+    talk.low = false;
+  }
   // While something is running, keep the page fresh, but never while you are typing.
   const busy = (x) => x && ["queued", "started"].includes(x.status) && Date.now() - Date.parse(x.at) < 36e5;
-  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea,select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea,main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
+  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {
   clearTimeout(poll); S = null; $nav.hidden = true;
@@ -657,12 +706,12 @@ async function load() {
     if (!e.gate) $main.replaceChildren(el("h1", {}, "Can’t load right now"), el("p", { class: "m", style: "margin:8px 0 16px" }, e.message), el("button", { class: "btn", onclick: load }, "Try again"));
   }
 }
-$nav.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { go(b.dataset.v); scrollTo(0, 0); }));
+$nav.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { go(b.dataset.v); if (b.dataset.v !== "chat") scrollTo(0, 0); }));
 addEventListener("hashchange", () => S && go(location.hash.slice(1)));
 /** The map is drawn to the width of the screen, so turning the phone draws it again. */
 let wide = innerWidth;
 addEventListener("resize", () => { if (innerWidth !== wide) { wide = innerWidth; if (S && location.hash === "#workflows") go("workflows"); } });
 let left = 0;
-document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (S && Date.now() - left > 60_000 && !document.activeElement?.matches("input,textarea,select")) load(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (S && Date.now() - left > 60_000 && !document.activeElement?.matches("input,textarea:not(#say),select")) load(); });
 if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); navigator.serviceWorker.addEventListener("message", (e) => load().then(() => S && go(e.data))); }
 load();
