@@ -739,6 +739,8 @@ export class Center extends DurableObject<Env> {
     return "Sent.";
   }
   read() { this.chat.read(); }
+  /** Only the conversation, so the page can look for replies often without loading everything. */
+  talk() { return this.chat.list(); }
 
   /** Takes an answer back while it is waiting, or once a bot has had it for three hours without reporting. */
   undecide(id: string) { this.sql("delete from decisions where id = ? and (status in ('held', 'queued') or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
@@ -819,7 +821,9 @@ export class Center extends DurableObject<Env> {
       // A short pause lets several answers in a row go out together.
       const urgent = this.work.newest(this.pickers("duet").filter((a) => w.channel === HUB || a === w.channel));
       const newest = urgent || this.one("select max(at) at from (select at from decisions where bot = 'duet' and (?1 = ?2 or agent = ?1) and status = 'queued' union all select at from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued')", w.channel, HUB)?.at;
-      if (newest && Date.now() - Date.parse(newest) > 8000) w.result = this.takeFor(w.channel);
+      // A message from the chat page doesn't wait, because someone is sitting there.
+      const now_ = (w.channel === HUB || !!newest) && this.one("select 1 from decisions where bot = 'duet' and (?1 = ?2 or agent = ?1) and status = 'queued' and action = ?3", w.channel, HUB, MESSAGE);
+      if (now_ || (newest && Date.now() - Date.parse(newest) > 8000)) w.result = this.takeFor(w.channel);
       else if (Date.now() - Date.parse(w.made) > RENEW_MS) w.result = "Nothing new. Call wait_for_work again with the same channel to keep listening.";
       if (w.result) { w.status = "completed"; w.polled = now(); this.sql("update waits set status = 'completed', result = ?, polled = ? where id = ?", w.result, w.polled, id); }
       else if (Date.now() - Date.parse(w.polled) > MINUTE) { w.polled = now(); this.sql("update waits set polled = ? where id = ?", w.polled, id); this.heard(w.channel, "listening"); }

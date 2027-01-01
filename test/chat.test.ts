@@ -47,6 +47,7 @@ test("one message reaches each bot picked, once, and each answers for itself", a
   // A bot without the new tool answers with log_run.
   assert.equal(await use(gpt, "log_run", { agent: g.id, status: "waiting", summary: "Which project?" }), "Sent.");
   const c = (await state()).chat;
+  assert.deepEqual((await app.call("chat")).body, c);
   assert.deepEqual(c.map((x: any) => [x.who, x.body, x.seen]), [["you", "What are you working on?", true], ["muse", "Two **reels**", false], ["chatgpt", "Which project?", false]]);
   assert.deepEqual(c[0].to.map((d: any) => [d.bot, d.status]), [["muse", "ok"], ["chatgpt", "waiting"]]);
   await ok("chat-read", {});

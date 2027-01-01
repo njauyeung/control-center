@@ -14,6 +14,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.14 Every document on the map.** Each workflow shows what starts it, every app and document it reads, approvals and results.
 - [x] **0.17 Live queue.** Queues can live in the app, with claims, a daily archive to GitHub, and suggested rules and agent fixes.
 - [x] **0.20 Chat.** Write to one bot, several or all from one page, and read their answers there.
+- [x] **0.21 Task queues.** One board of every piece of work by the stage it has really reached. Chat shows replies within seconds of a bot writing them.
 - [ ] **0.12 Chains.** Start a step when everything that feeds it has finished, instead of at a set time. Only for steps the owner has turned on.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.

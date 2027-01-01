@@ -11,7 +11,7 @@ export type Agent = {
 /** One job from start to finish, for the workflow map. `asks` means the owner has to say yes first. */
 export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
 export type Item = {
-  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; expires?: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
+  id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; expires?: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; /** Why it can't move, if it can't. */ blocked: string; about: About;
   /** Kept in this app's own database, not in the queue repo. */ here?: boolean;
   /** Only for a rule or an agent fix a bot proposes. */ suggestion?: Suggestion;
 };
@@ -166,7 +166,7 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
 export function toItem(d: Record<string, unknown>, agent: string, file: string): Item {
   const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
   return { id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), expires: date(s("expires")), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) };
+      action: s("action"), added: s("added"), expires: date(s("expires")), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), blocked: s("blocked"), about: about(d) };
 }
 
 export function scan(files: Map<string, string>, bots: Bot[], fallback: string, repo: string): Scan {

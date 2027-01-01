@@ -444,8 +444,60 @@ function finished() {
   const log = (id, title, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? n(l.length, "item") : "Nothing yet")), () => el("div", {}, l.map(row)));
   return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, log("log-you", "Human Approval", S.decided), log("log-bots", "Bot To Bot", S.done));
 }
+/** The board: every piece of work once, in the stage it has really reached. Nothing is dragged, because a card moves when the work does. */
+const bf = { bot: "", agent: "" };
+const STAGE = [["pick", "To pick up", "A bot left it for another", "start"], ["work", "Being worked on", "A bot has it now", "agent"], ["you", "Needs you", "Waiting for your answer", "ask"], ["sent", "Answered", "On its way back to the bot", "file"], ["stuck", "Blocked", "Can’t move until something changes", "stop"], ["done", "Done", "The last 7 days", "write"]];
+function cards() {
+  const out = [], put = (stage, c) => out.push({ stage, ...c }), next = (a) => S.agents.filter((x) => x.flow?.after?.includes(a)).map((x) => x.name), old = Date.now() - 7 * 864e5;
+  for (const i of S.queue) {
+    const a = i.answer, st = a?.status, base = { key: `q/${i.agent}/${i.id}`, title: i.title, agent: i.agent, bot: i.bot || i.sentBy, by: i.sentBy, item: i, then: next(i.agent), at: a?.at ?? i.added };
+    if (st === "held" || st === "queued") put("sent", { ...base, note: st === "held" ? "Not sent yet. It’s in Pending" : `Waiting for ${name(i.bot)}`, tone: st === "held" ? "amber" : "" });
+    else if (st === "started") put("work", { ...base, note: "Carrying out your answer", tone: "green" });
+    else if (st === "failed") put("stuck", { ...base, note: a.result || "It didn’t work", tone: "red" });
+    else if (i.blocked) put("stuck", { ...base, note: i.blocked, tone: "red" });
+    else put("you", { ...base, note: st === "waiting" ? a.result : [i.check, i.expires && expiry(i.expires)].filter(Boolean).join(" · "), tone: i.rag });
+  }
+  for (const t of S.tasks) {
+    const to = agent(t.to), base = { key: `t/${t.to}/${t.id}`, title: t.title, agent: t.to, bot: t.startedBy || to?.bot || "", by: t.sentBy, from: t.from, task: t, then: next(t.to), at: t.started || t.added }, hours = (Date.now() - Date.parse(t.started || t.added)) / 36e5;
+    if (t.started) put(hours > 6 ? "stuck" : "work", { ...base, note: hours > 6 ? "Started, and nothing heard since" : "", tone: hours > 6 ? "red" : "green" });
+    else if (to && !to.picks) put("stuck", { ...base, note: `${t.to} isn’t set up to pick up work from other bots`, tone: "red" });
+    else put("pick", { ...base, note: hours > 72 ? "Nobody has picked it up in 3 days" : t.expires ? expiry(t.expires) : "", tone: hours > 72 ? "amber" : "" });
+  }
+  for (const r of S.jobRuns.filter((x) => x.job && ["started", "queued"].includes(x.status))) put(r.status === "started" ? "work" : "pick", { key: `r/${r.id}`, title: r.name, agent: r.name, bot: r.bot || "claude", run: r, then: next(r.name), at: r.at, note: r.status === "started" ? "Running now" : "Waiting to be collected", tone: r.status === "started" ? "green" : "" });
+  for (const [n_, r] of [...S.decided, ...S.done].entries()) if (Date.parse(r.day + "T12:00") > old) put("done", { key: `d/${n_}`, title: r.title, agent: r.to || r.from, bot: r.by || r.sentBy, by: r.sentBy, from: r.to ? r.from : "", then: [], closed: r, at: r.day + "T12:00", note: r.outcome ? r.outcome[0].toUpperCase() + r.outcome.slice(1) : "", tone: ["approved", "done", "done by hand"].includes(r.outcome) ? "green" : r.outcome === "couldn't do" ? "red" : "" });
+  return out;
+}
+/** Where one piece of work came from, where it is, and where it goes next. */
+function cardSheet(c) {
+  const where = STAGE.find((s) => s[0] === c.stage)[1], i = c.item, t = c.task;
+  const path = [c.from && [c.from, agent(c.from)?.bot || c.by], [c.agent, c.bot], i && ["You", ""], ...c.then.map((a) => [a, agent(a)?.bot])].filter(Boolean), here = c.stage === "you" || c.stage === "sent" ? "You" : c.agent;
+  const toQueue = () => { Object.assign(q, { agent: i.agent, from: "", rag: "" }); open.add("q-" + i.agent); leave("queue"); $("for-you")?.scrollIntoView(); };
+  sheet(c.title, where, el("div", { class: "route steps2" }, path.map(([a, b], n_) => [n_ > 0 && icon("link"), el("span", { class: a === here ? "at" : "" }, a, b && el("span", { class: "m" }, ` ${name(b)}`))])),
+    c.note && el("p", { class: c.stage === "stuck" ? "err" : "" }, c.note), (i?.action || t?.action) && el("p", {}, i?.action || t.action), i?.draft && el("pre", {}, i.draft), t?.notes && md(t.notes), c.closed?.result && el("p", {}, c.closed.result), c.run?.summary && el("p", {}, c.run.summary),
+    el("p", { class: "m s" }, `${c.stage === "done" ? "Finished" : "Here since"} ${day(c.at.length === 10 ? c.at + "T12:00" : c.at)}`),
+    el("div", { class: "bar" }, i && el("button", { class: "btn pri", type: "button", onclick: () => (c.stage === "sent" ? (leave("queue"), $("pending")?.scrollIntoView()) : toQueue()) }, c.stage === "sent" ? "Open Pending" : c.stage === "work" ? "Open Queue" : "Answer it"), t && el("button", { class: "btn pri", type: "button", onclick: () => { open.add(`t-${t.to}/${t.id}`); leave("queue"); $("bot-to-bot")?.scrollIntoView(); } }, "Open it in Queue"), web(i?.link || t?.link) && link(i?.link || t.link, "Open link")));
+}
+function board() {
+  const all = cards(), names = (k) => [...new Set(all.map((c) => c[k]).filter(Boolean))].sort();
+  for (const k of ["bot", "agent"]) if (bf[k] && !names(k).includes(bf[k])) bf[k] = "";
+  const hit = all.filter((c) => (!bf.bot || c.bot === bf.bot) && (!bf.agent || c.agent === bf.agent)), pick = (k, label, show) => el("select", { "aria-label": label, onchange: (e) => { bf[k] = e.target.value; go("board"); } }, el("option", { value: "" }, label), names(k).map((v) => el("option", { value: v, selected: v === bf[k] }, show(v))));
+  const one = (c) => el("button", { class: "tile", type: "button", onclick: () => cardSheet(c) }, el("strong", {}, dot(c.tone), c.title), c.note && el("span", { class: "s" + (c.stage === "stuck" ? " err" : " m") }, c.note), el("span", { class: "m s" }, [c.from && `from ${c.from}`, name(c.bot)].filter(Boolean).join(" · ")));
+  const rank = { red: 0, amber: 1 }, col = ([id, title, sub, k]) => {
+    const mine = hit.filter((c) => c.stage === id), by = new Map();
+    for (const c of mine) by.set(c.agent, [...(by.get(c.agent) ?? []), c]);
+    return el("section", { class: `col k-${k}${mine.length ? "" : " empty"}`, "aria-label": title }, el("header", {}, el("h2", {}, title), el("b", { class: "count" }, mine.length.toLocaleString()), el("p", { class: "m s" }, sub)),
+      [...by].sort((a, b) => b[1].filter((c) => c.tone === "red").length - a[1].filter((c) => c.tone === "red").length || b[1].length - a[1].length).map(([a, l]) => {
+        l.sort((x, y) => (rank[x.tone] ?? 2) - (rank[y.tone] ?? 2) || (id === "done" ? y.at.localeCompare(x.at) : x.at.localeCompare(y.at)));
+        const more = "b-" + id + a, show = open.has(more) ? l : l.slice(0, 3);
+        return el("div", { class: "pile" }, el("p", { class: "s pile-t" }, el("strong", {}, a), el("span", { class: "m" }, l.length.toLocaleString())), show.map(one), l.length > 3 && el("button", { class: "more s", type: "button", onclick: () => { open.has(more) ? open.delete(more) : open.add(more); go("board"); } }, open.has(more) ? "Show fewer" : `Show all ${l.length}`));
+      }), !mine.length && el("p", { class: "m s none" }, "Nothing here"));
+  };
+  return [head("Task queues", "Every piece of work and how far it has got. Cards move by themselves.", refresh()), el("div", { class: "bar picks pair" }, pick("bot", "All bots", name), pick("agent", "All agents", (v) => v)), el("div", { class: "board flow-x", tabindex: "0", role: "group", "aria-label": "Stages" }, STAGE.map(col))];
+}
 /** Who the next message goes to. The same choice decides whose messages show. */
 const talk = { to: new Set(), agent: "", low: false };
+/** How long a bot took, so a slow one shows. */
+const took = (m, d) => { const s = Math.round((Date.parse(d.at) - Date.parse(m.at)) / 1000); return !(s >= 0) ? "" : s < 90 ? ` in ${s} sec` : s < 5400 ? ` in ${Math.round(s / 60)} min` : ` in ${Math.round(s / 3600)} hr`; };
 const coarse = matchMedia("(pointer:coarse)");
 const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
 function chat() {
@@ -456,9 +508,9 @@ function chat() {
   const people = el("div", { class: "bar chips", role: "group", "aria-label": "Send to" }, all.length > 1 && pick("All bots", everyone, () => { if (everyone) to.clear(); else all.forEach((b) => to.add(b.id)); talk.agent = ""; again(); }),
     [...S.reach].sort((a, b) => b.can - a.can).map((b) => pick(b.name, to.has(b.id) && !everyone, b.can && (() => { if (everyone) to.clear(); if (!to.delete(b.id)) to.add(b.id); talk.agent = ""; again(); }), b.can ? HOW_SOON[b.id] : "Not set up yet. Connect it in Settings.")));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
-  const note = (d) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: "answered", waiting: "has a question", failed: d.note || "couldn’t do it" }[d.status]);
-  const line = (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
-  const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
+  const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
+  const line = (m) => (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d, m), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
+  const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line(m)), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
     : el("div", { class: "theirs" + (m.seen ? "" : " fresh") }, el("p", { class: "s" }, el("strong", {}, name(m.who)), el("span", { class: "m" }, ` · ${[m.agent, when(m.at)].filter(Boolean).join(" · ")}`)), el("div", { class: "read" }, md(m.body)));
   const box = el("textarea", { id: "say", rows: "1", "aria-label": "Message", placeholder: everyone ? "Write to all bots" : one ? `Write to ${name(one)}` : to.size ? `Write to ${to.size} bots` : "Pick who it goes to" });
   box.value = edits.get("chat") ?? "";
@@ -484,7 +536,7 @@ function chat() {
 }
 const badge = () => ($nav.querySelector("[data-v=chat] em").hidden = !S.chat.some((m) => !m.seen));
 const V = {
-  chat,
+  chat, board,
 
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
@@ -673,20 +725,34 @@ function go(to) {
   $nav.hidden = false;
   // A map keeps its place when the page redraws itself.
   const typing = document.activeElement?.id === "say" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null, low = !$main.querySelector(".say") || talk.low || innerHeight + scrollY > document.documentElement.scrollHeight - 80;
-  const was = new Map([...document.querySelectorAll(".flow")].map((e) => [e.parentElement.id, e.scrollLeft]));
+  const was = new Map([...document.querySelectorAll(".flow,.board")].map((e) => [e.parentElement.id || e.className, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
-  document.querySelectorAll(".flow").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id) ?? 0));
+  document.querySelectorAll(".flow,.board").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id || e.className) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
   badge();
+  const busy = (x) => x && ["queued", "started"].includes(x.status) && Date.now() - Date.parse(x.at) < 36e5;
   if (view === "chat") {
     if (typing) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
     // Stay at the newest message, unless you scrolled up to read.
     if (low) scrollTo(0, document.documentElement.scrollHeight);
     talk.low = false;
+    // While a bot has something of yours, look often, but only at the conversation.
+    const live = S.chat.flatMap((m) => m.to.map((d) => (busy(d) ? Date.parse(m.at) : 0))), last = Math.max(0, ...live);
+    if (last) {
+      const gap = () => (Date.now() - last < 12e4 ? 2000 : 6000), words = (l) => JSON.stringify(l.map(({ seen, ...m }) => m)), again = () => (poll = setTimeout(look, gap()));
+      const look = async () => {
+        let c = S.chat;
+        if (!document.hidden) try { c = await api("chat"); } catch (e) { if (e.gate) return; }
+        if (!S || location.hash !== "#chat") return;
+        // Redrawn only when something is new, so it never interrupts your typing for nothing.
+        if (words(c) === words(S.chat)) return again();
+        S.chat = c; go("chat");
+      };
+      return again();
+    }
   }
   // While something is running, keep the page fresh, but never while you are typing.
-  const busy = (x) => x && ["queued", "started"].includes(x.status) && Date.now() - Date.parse(x.at) < 36e5;
   if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {

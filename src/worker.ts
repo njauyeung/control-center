@@ -32,6 +32,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
 
   if (!post) switch (path) {
     case "state": await c.catchUp(env.VERSION?.id ?? ""); return json({ ...(await c.state()), build: env.VERSION?.id ?? "" });
+    case "chat": return json(await c.talk());
     case "report": { const r = await c.report(url.searchParams.get("id") ?? ""); return r ? json(r) : json({ error: "That report is gone. Refresh the page." }, 404); }
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
