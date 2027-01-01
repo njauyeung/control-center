@@ -68,7 +68,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
     inputSchema: z.object({
       agent: z.string(), id: z.string(), title: z.string().optional(), action: z.string().optional(), draft: z.string().optional(), subject: z.string().optional(), link: z.string().optional(), check: z.string().optional(), blocked: z.string().optional(), details: z.record(z.string(), z.unknown()).optional().describe("Only the fields that change"),
       changes: z.array(z.object({ file: z.string().describe("Path in my-agents, inside that agent's folder"), before: z.string().describe("The exact text there now, enough of it to appear only once"), after: z.string().describe("What replaces it") })).optional().describe("Only to rewrite an agent fix: all of its edits again"),
-      close: z.enum(["withdrawn", "approved", "rejected", "done by hand"]).optional().describe("withdrawn when it is no longer needed. The others only when he told you so himself, in chat"),
+      close: z.enum(["withdrawn", "approved", "rejected", "done by hand"]).optional().describe("withdrawn when it is no longer needed. done by hand when he did it himself. approved or rejected only when he said so, in chat"),
       reason: z.string().optional().describe("Needed to close: why, or what he said"), final_text: z.string().optional(),
     }),
   }, async (a) => text(await center.changeItem(a.agent, a.id, a))),
