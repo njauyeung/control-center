@@ -14,7 +14,8 @@ export const WORDS: Record<string, Words> = {
   "x-comments": { how: "copy", approve: "Copied and approved", skip: "Delete", means: "Copying a reply approves it and saves your wording. Paste it on X yourself." },
   "x-ideas": { how: "check", approve: "Approved for x-posts", skip: "Skip", means: "The check mark sends the idea to x-posts to draft. Nothing is posted." },
   "x-posts": { how: "send", approve: "Approved to post", skip: "Skip", means: "The arrow approves this exact text for X.", sure: "The exact text is posted on X." },
-  preferences: { how: "check", approve: "Make permanent", skip: "Delete", means: "The check mark makes it permanent for every bot. Add a comment to change it first, or send only the comment to get it rewritten.", skipSure: "Its entry in your preferences is deleted too." },
+  preferences: { how: "check", approve: "Make permanent", skip: "Delete", means: "The check mark makes it a rule in my-preferences for every bot. Add a comment to change it first, or send only the comment to get it rewritten.", skipSure: "Its entry in your preferences is deleted too." },
+  "agent-fixes": { how: "check", approve: "Make the change", skip: "Delete", means: "The check mark changes that one agent’s own instructions in my-agents. Add a comment to change it first, or send only the comment to get it rewritten." },
   jobs: {
     how: "check", approve: "Apply for me", manual: "Applied myself", skip: "Delete",
     means: "The check mark applies for you, the pencil means you applied yourself, and the X deletes it.",

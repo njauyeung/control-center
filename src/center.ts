@@ -6,8 +6,9 @@ import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
-import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item } from "./scan.ts";
-import { type Preferences, PREFS, readPreferences, undecided } from "./preferences.ts";
+import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
+import { type Preferences, readPreferences, undecided } from "./preferences.ts";
+import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -33,8 +34,11 @@ const MINUTE = 60_000, REPORT_MAX = 100_000;
 const FIX = "fix:";
 /** Marks a job made from a step on the workflow map, followed by which one. */
 const STEP = "step:";
+/** The key the queue repo's daily archive run signs in with. It can only collect finished work. */
+export const ARCHIVE = "archive";
 
 export class Center extends DurableObject<Env> {
+  private work = new Work((q, ...a) => this.sql(q, ...a));
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
@@ -123,7 +127,17 @@ export class Center extends DurableObject<Env> {
 
   // Reading the agents repo ----------------------------------------------------
 
-  private snapshot(): Scan { return this.get<Scan>("scan") ?? { agents: [], queue: [] }; }
+  /** What the repos said when they were last read, with this app's own queue on top. */
+  private snapshot(): Scan {
+    const s = this.get<Scan>("scan") ?? { agents: [], queue: [] }, here = this.here(), own = this.work.items(this.limits());
+    if (!here.length && !own.length) return s;
+    const queue = urgentFirst([...s.queue.filter((i) => !here.includes(i.agent)), ...own]), has = new Set(own.map((i) => i.agent));
+    return { agents: s.agents.map((a) => ({ ...a, queue: queue.filter((i) => i.agent === a.name).length, ...(has.has(a.name) && { flow: { ...a.flow, asks: true } }) })), queue };
+  }
+  /** The queues this app keeps itself. The rest are still read from the queue repo, so each one has a single home. */
+  private here() { return this.get<string[]>("here") ?? []; }
+  private limits() { return this.get<Limits>("limits") ?? LIMITS; }
+  private tasks(): Task[] { return this.here().includes(BOT_LANE) ? this.work.tasks() : (this.get<Queues>("queues")?.tasks ?? []); }
   private bots() {
     return this.sql("select b.*, s.at seen, k.bot has_key, l.url link, l.tested from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id left join links l on l.bot = b.id order by pos").map((b) => {
       const c = adapter(b.id)?.connect;
@@ -171,9 +185,11 @@ export class Center extends DurableObject<Env> {
   }
   /** The last good copy is kept, so a failed read shows old tasks and a warning instead of an empty queue. */
   private async readQueue(repo: string, token: string) {
-    const q = readQueues(await this.download(repo, token));
+    const files = await this.download(repo, token), q = readQueues(files);
     if (!q.folders.length) throw new UserError(`${repo} has no queues/<agent>/ folders, so there are no tasks to show.`);
+    this.set("limits", readLimits(files.get("rag.json")));
     this.set("queues", q);
+    this.work.adopt(files, this.here());
   }
   private async readPrefs(repo: string, token: string) {
     const files = await this.download(repo, token);
@@ -189,8 +205,8 @@ export class Center extends DurableObject<Env> {
     this.set("scanned", now());
     this.set("scan-error", null);
     if (before) {
-      const old = new Set(before.queue.filter((i) => i.rag === "red").map((i) => `${i.agent}/${i.id}`));
-      const fresh = next.queue.filter((i) => i.rag === "red" && !old.has(`${i.agent}/${i.id}`));
+      const here = this.here(), old = new Set(before.queue.filter((i) => i.rag === "red").map((i) => `${i.agent}/${i.id}`));
+      const fresh = next.queue.filter((i) => i.rag === "red" && !here.includes(i.agent) && !old.has(`${i.agent}/${i.id}`));
       if (fresh.length) await this.notify("queue", fresh.length === 1 ? fresh[0].title : `${fresh.length} new urgent items`, fresh.length === 1 ? fresh[0].agent : [...new Set(fresh.map((i) => i.agent))].join(", "), "queue");
     }
   }
@@ -255,7 +271,7 @@ export class Center extends DurableObject<Env> {
     if (err) out.push({ level: "fix", title: "I can't read your agents repo", detail: err });
     const noQueue = this.get<string>("queue-error");
     if (noQueue) out.push({ level: "fix", title: "I can't read your queue repo", detail: `${noQueue} Tasks shown may be out of date.` });
-    out.push(...stuck(this.get<Queues>("queues")?.tasks ?? []));
+    out.push(...stuck(this.tasks()));
     const noPrefs = this.get<string>("prefs-error");
     if (noPrefs) out.push({ level: "fix", title: "I can't read your preferences repo", detail: noPrefs });
     for (const b of this.breaks()) if (b.state !== "fix holding") out.push({ level: "fix", title: b.agent ? `${b.agent}: ${b.what}` : b.what, detail: b.came_back ? "The fix didn't hold." : "Not fixed yet." });
@@ -287,7 +303,8 @@ export class Center extends DurableObject<Env> {
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
       steps: this.steps(jobs),
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
-      tasks: q?.tasks ?? [], decided: q?.decided ?? [], done: q?.done ?? [],
+      tasks: this.tasks(), decided: [...this.work.closed("you"), ...(q?.decided ?? [])], done: [...this.work.closed("bots"), ...(q?.done ?? [])],
+      homes: this.homes(q), archived: this.get<string>("archived") ?? "", archiveKey: !!this.one("select 1 from keys where bot = ?", ARCHIVE),
       runs: this.sql("select * from runs order by id desc limit 50"), breaks: this.breaks(), bots: this.bots(),
       repo: this.repos()?.repo ?? "", queueRepo: this.repos()?.queue ?? "", prefsRepo: this.repos()?.prefs ?? "", prefs: this.get<Preferences>("prefs") ?? { entries: [], rules: [] }, scanned: this.get<string>("scanned"), alerts: this.alerts(),
       phones: this.one("select count(*) c from phones")!.c as number, bridged: this.get<string>("bridged"), runnerPrompt: RUNNER_PROMPT, setup: Object.fromEntries(BOTS.map((b) => [b.id, b.setup])),
@@ -523,8 +540,8 @@ export class Center extends DurableObject<Env> {
     const mine = this.sql("select * from changes where bot = ? and status = 'queued' and (owner = '' or owner = ?) order by at", bot, reporter);
     for (const c of mine) this.sql("update changes set status = 'started', at = ? where id = ?", at, c.id);
     const changes = mine.map((c) => ({ id: c.id, routine: c.name, routine_id: c.routine.split(":").at(-1), action: c.action, detail: c.detail }));
-    const decisions = this.takeDecisions("bot", bot);
-    return { ...(jobs.length + changes.length + decisions.length && { how: HOW }), jobs, changes, ...(decisions.length && { decisions }) };
+    const decisions = this.takeDecisions("bot", bot), tasks = this.work.forAgents(this.pickers(bot));
+    return { ...(jobs.length + changes.length + decisions.length + tasks.length && { how: HOW }), jobs, changes, ...(decisions.length && { decisions }), ...(tasks.length && { tasks }) };
   }
 
   /** Asks a bot to change a schedule it keeps itself. A newer request for the same schedule replaces one still waiting. */
@@ -572,8 +589,12 @@ export class Center extends DurableObject<Env> {
     if (!channel) throw new UserError("Duet looks after that one itself, so it can't be changed from here.");
     if (!this.one("select 1 from channels where name in (?, ?) and tested is not null", channel, HUB)) throw new UserError("Set up Duet in Settings first.");
   }
-  /** Who carries out an answer. A preference goes back to the bot that logged it. Claude can't be handed answers, so Duet does those. */
+  /** Who carries out an answer. A preference goes back to the bot that logged it, and a fix to the bot that runs the agent. Duet does it when that bot can't. */
   private doer(i: Item, s: Scan): string {
+    if (i.agent === FIXES) {
+      const bot = s.agents.find((a) => a.name === i.suggestion?.agent)?.bot;
+      return this.bots().some((b) => b.id === bot && b.tested) ? bot! : "duet";
+    }
     if (i.agent !== PREFS) return i.bot || s.agents.find((a) => a.name === i.agent)?.bot || "";
     return this.bots().find((b) => b.id === i.sentBy && b.tested && !["claude", "duet"].includes(b.id))?.id ?? "duet";
   }
@@ -584,7 +605,7 @@ export class Center extends DurableObject<Env> {
     return s.queue.flatMap((i) => {
       const d = last.get(`${i.agent}/${i.id}`), bot = this.doer(i, s);
       if (d?.status === "ok" && d.action !== "revise" && d.at > week) return [];
-      const can = bot === "duet" ? hub || !!channels.get(i.agent)?.tested : bot !== "claude" && !!bots.get(bot)?.tested;
+      const can = bot === "duet" ? hub || !!channels.get(i.agent)?.tested : !!bots.get(bot)?.tested;
       return [{ ...i, bot, can, words: WORDS[i.agent] ?? PLAIN, answer: d ? { id: d.id, action: d.action, status: d.status, note: d.note, result: d.result, at: d.at } : null }];
     });
   }
@@ -600,11 +621,12 @@ export class Center extends DurableObject<Env> {
     return this.wrap(async () => {
       const s = this.snapshot(), i = s.queue.find((x) => x.agent === d.agent && x.id === d.id), bot = i && this.doer(i, s), action = String(d.action), note = String(d.note ?? "").trim();
       if (!i) throw new UserError("That item is gone from the queue. Refresh the page.");
-      if (!bot || bot === "claude") throw new UserError("Nothing is set up to act on that item yet.");
+      if (!bot) throw new UserError("Nothing is set up to act on that item yet.");
       if (!["approve", "skip", "revise", ...(WORDS[i.agent]?.manual ? ["manual"] : [])].includes(action)) throw new UserError("Pick approve, skip or ask for changes.");
       if (action === "revise" && !note) throw new UserError("Say what should change.");
       if (action === "approve" && i.draft && !String(d.text ?? "").trim()) throw new UserError("The text is empty.");
-      if (bot === "duet") this.hears(i.agent); else this.ready(bot);
+      // Turning down a suggestion needs no bot, because nothing was made yet.
+      if (!(action === "skip" && i.suggestion)) { if (bot === "duet") this.hears(i.agent); else this.ready(bot); }
       if (this.one("select 1 from decisions where agent = ? and item = ? and status = 'started'", i.agent, i.id)) throw new UserError("It is already being worked on. Wait for it to report back.");
       this.sql("delete from decisions where agent = ? and item = ? and status in ('held', 'queued')", i.agent, i.id);
       this.sql("insert into decisions values(?,?,?,?,?,?,?,?,?,?,?,'held','')", crypto.randomUUID().slice(0, 8), bot, i.agent, i.id, i.title, action, action === "approve" ? String(d.text ?? "").trim().slice(0, 20_000) : "", action === "approve" ? String(d.subject ?? "").trim().slice(0, 500) : "", note.slice(0, 4000), i.draft, now());
@@ -616,15 +638,30 @@ export class Center extends DurableObject<Env> {
     return this.wrap(async () => {
       let sent = 0;
       const wrong: string[] = [];
+      for (const d of this.sql("select * from decisions where status = 'held' and action = 'skip' and agent in (?, ?) and (?3 = '' or bot = ?3)", PREFS, FIXES, only)) {
+        if (!this.work.close(d.agent, d.item, OUTCOME.skip, { note: d.note })) continue; // one from the repo has a log entry for its bot to delete
+        this.sql("update decisions set status = 'ok', result = 'Dropped. No bot was needed.', at = ? where id = ?", now(), d.id);
+        sent++;
+      }
       for (const { bot } of this.sql("select distinct bot from decisions where status = 'held' and (?1 = '' or bot = ?1)", only)) try {
         if (bot === "duet") for (const { agent } of this.sql("select distinct agent from decisions where status = 'held' and bot = 'duet'")) this.hears(agent); else this.ready(bot);
         sent += this.sql("update decisions set status = 'queued', at = ? where status = 'held' and bot = ? returning id", now(), bot).length;
-        await this.wake(bot, false);
+        if (bot === "claude") await this.answerClaude(); else await this.wake(bot, false);
       } catch (e) { if (!(e instanceof UserError)) throw e; wrong.push(e.message); }
       if (wrong.length) throw new UserError(wrong.join(" "));
       if (!sent) throw new UserError("Nothing is waiting to be sent.");
       return { sent };
     });
+  }
+  /** Claude can't collect work, so one run is started with every answer that is waiting for it. */
+  private async answerClaude() {
+    const decisions = this.takeDecisions("bot", "claude");
+    try {
+      await this.start({ id: "answers", name: "Your answers", bot: "claude", model: "sonnet", on: false, origin: "", when: checkWhen({}), context: "", instructions: `${HOW}\n\nThis run has only decisions. Report each one with log_run and its own id, then finish the run itself as usual.\n\n${JSON.stringify({ decisions })}` }, "you");
+    } catch (e) {
+      for (const d of decisions) this.sql("update decisions set status = 'held' where id = ? and status = 'started'", d.id);
+      throw e;
+    }
   }
   /** The owner's own words, for one channel or for Everything to sort out. `listed` is what was on the screen, so "1-3" means something. */
   async instruct(d: Row): Promise<Result<null>> {
@@ -666,16 +703,20 @@ export class Center extends DurableObject<Env> {
     if (d.action === "test") await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${d.agent} woke up` : `${d.agent} test failed`, result, "settings");
     else {
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `Done: ${d.title}` : status === "waiting" ? `Needs you: ${d.title}` : `Didn't work: ${d.title}`, result, "queue");
-      // The bot has just updated its queue, so read it again.
-      await this.refresh();
+      // An item kept here closes itself. For one in the repo, the bot has just updated its queue, so read it again.
+      if (!this.work.has(d.agent, d.item)) await this.refresh();
+      else if (status === "ok" && OUTCOME[d.action]) this.work.close(d.agent, d.item, OUTCOME[d.action], { final: d.text, subject: d.subject, note: d.note });
     }
     return "Recorded.";
   }
   private takeDecisions(by: "bot" | "agent", who: string) {
     const list = this.sql(`select * from decisions where ${by} = ? and status = 'queued' order by at`, who);
     for (const d of list) this.sql("update decisions set status = 'started', at = ? where id = ?", now(), d.id);
-    return list.map((d) => ({ id: d.id, ...((d.agent !== HUB || d.action !== "instruction") && { [d.bot === "duet" ? "channel" : "agent"]: d.agent }), ...(d.item && { item: d.item }), title: d.title, decision: d.action, ...(d.subject && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && (d.action === "instruction" ? { listed: JSON.parse(d.shown) } : { shown: d.shown })) }));
+    return list.map((d) => ({ id: d.id, ...((d.agent !== HUB || d.action !== "instruction") && { [d.bot === "duet" ? "channel" : "agent"]: d.agent }), ...(d.item && { item: d.item }), title: d.title, decision: d.action, ...(d.subject && { subject: d.subject }), ...(d.text && { text: d.text }), ...(d.note && { note: d.note }), ...(d.shown && (d.action === "instruction" ? { listed: JSON.parse(d.shown) } : { shown: d.shown })), ...(d.item && this.work.has(d.agent, d.item) && { kept_in: "control-center", ...this.about(d.agent, d.item) }) }));
   }
+
+  /** What a bot needs to carry out an approved suggestion without looking anything up. */
+  private about(agent: string, id: string) { const s = this.work.full("you", agent, id).details?.suggestion; return s ? { suggestion: s } : {}; }
 
   // Channels that listen ---------------------------------------------------------------
 
@@ -684,8 +725,9 @@ export class Center extends DurableObject<Env> {
   private takeFor(channel: string): string {
     const hub = channel === HUB, decisions = hub ? this.takeDecisions("bot", "duet") : this.takeDecisions("agent", channel), list = this.sql("select * from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued' order by at", channel, HUB);
     for (const c of list) this.sql("update changes set status = 'started', at = ? where id = ?", now(), c.id);
-    if (!decisions.length && !list.length) return "";
-    return JSON.stringify({ how: hub ? HOW_HUB : HOW_HERE, decisions, changes: list.map((c) => ({ id: c.id, channel: c.owner, routine: c.name, routine_id: c.routine, action: c.action, detail: c.detail })) });
+    const tasks = this.work.forAgents(this.pickers("duet").filter((a) => hub || a === channel), true);
+    if (!decisions.length && !list.length && !tasks.length) return "";
+    return JSON.stringify({ how: hub ? HOW_HUB : HOW_HERE, decisions, ...(tasks.length && { tasks: tasks.map(({ agent, ...t }) => ({ channel: agent, ...t })) }), changes: list.map((c) => ({ id: c.id, channel: c.owner, routine: c.name, routine_id: c.routine, action: c.action, detail: c.detail })) });
   }
   /** What a new wait gets straight away: work already here, or why it can't wait. "" means keep it open. */
   listen(channel: string, canWait: boolean): string {
@@ -710,7 +752,8 @@ export class Center extends DurableObject<Env> {
     if (!w) return null;
     if (w.status === "working") {
       // A short pause lets several answers in a row go out together.
-      const newest = this.one("select max(at) at from (select at from decisions where bot = 'duet' and (?1 = ?2 or agent = ?1) and status = 'queued' union all select at from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued')", w.channel, HUB)?.at;
+      const urgent = this.work.newest(this.pickers("duet").filter((a) => w.channel === HUB || a === w.channel));
+      const newest = urgent || this.one("select max(at) at from (select at from decisions where bot = 'duet' and (?1 = ?2 or agent = ?1) and status = 'queued' union all select at from changes where bot = 'duet' and (?1 = ?2 or owner = ?1) and status = 'queued')", w.channel, HUB)?.at;
       if (newest && Date.now() - Date.parse(newest) > 8000) w.result = this.takeFor(w.channel);
       else if (Date.now() - Date.parse(w.made) > RENEW_MS) w.result = "Nothing new. Call wait_for_work again with the same channel to keep listening.";
       if (w.result) { w.status = "completed"; w.polled = now(); this.sql("update waits set status = 'completed', result = ?, polled = ? where id = ?", w.result, w.polled, id); }
@@ -745,15 +788,120 @@ export class Center extends DurableObject<Env> {
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     // Answers to queue items are kept for good. Tests and instructions aren't.
     this.sql("delete from decisions where item = '' and at < ?", before(120 * 24 * 60));
+    for (const t of this.work.release()) await this.notify("problems", `${t.agent} didn't finish a task`, `${t.title}. Check what was done, then put it back or cancel it on the Queue page.`, "queue");
+    this.work.expire((agent, item) => !!this.one("select 1 from decisions where agent = ? and item = ? and status in ('held', 'queued', 'started')", agent, item));
     await this.refresh();
   }
+
+  // Queues kept here -----------------------------------------------------------------
+
+  /** Every queue and where it lives, for Settings. */
+  private homes(q: Queues | null) {
+    const here = this.here(), queue = this.snapshot().queue, names = [...new Set([...(q?.folders ?? []), ...here.filter((n) => n !== BOT_LANE)])].filter((n) => n !== PREFS).sort();
+    return [{ name: BOT_LANE, here: here.includes(BOT_LANE), open: this.tasks().length }, ...names.map((name) => ({ name, here: here.includes(name), open: queue.filter((i) => i.agent === name).length }))];
+  }
+  /** Moves one queue out of the repo for good. Its open items come along with the same ids, so answers already given still fit. */
+  async moveQueue(name: string): Promise<Result<{ moved: number }>> {
+    return this.wrap(async () => {
+      const r = this.repos(), here = this.here(), known = this.homes(this.get<Queues>("queues")).find((h) => h.name === name);
+      if (!known) throw new UserError("That queue isn't in your queue repo. Refresh the page.");
+      if (known.here) throw new UserError("That queue already lives here.");
+      if (!r?.queue) throw new UserError("Connect your queue repo first.");
+      if (this.one("select 1 from decisions where agent = ? and status = 'started'", name)) throw new UserError("A bot is working on one of its items. Wait for it to report back, then move it.");
+      const files = await this.download(r.queue, r.token);
+      // Nothing waits between these two, so the queue never has two homes or none.
+      const moved = this.ctx.storage.transactionSync(() => { this.set("here", [...here, name]); return this.work.adopt(files, [name]); });
+      return { moved };
+    });
+  }
+  taskBack(agent: string, id: string) { this.work.reopen(agent, id); }
+  async taskCancel(agent: string, id: string): Promise<Result<null>> {
+    return this.wrap(() => { try { this.work.cancel(agent, id); } catch (e) { throw e instanceof Refused ? new UserError("That task is gone. Refresh the page.") : e; } return null; });
+  }
+  /** Finished work for the queue repo's daily run, and which files it can clear. */
+  archive() { return { here: this.here(), records: this.work.unsaved(), clear: this.work.inRepo() }; }
+  archived(paths: string[]) { this.ctx.storage.transactionSync(() => this.work.saved(paths)); this.set("archived", now()); return { ok: true }; }
+
+  /** Agents of this bot whose instructions say they take work from other agents. */
+  private pickers(bot: string) { return this.here().includes(BOT_LANE) ? (this.get<Scan>("scan")?.agents ?? []).filter((a) => a.bot === bot && a.picks).map((a) => a.name) : []; }
+  /** Claude and Duet share a sign-in, so for those two the agent says who it is. Any other bot can only be itself. */
+  private sender(caller: string, agent: string) { const bot = this.get<Scan>("scan")?.agents.find((a) => a.name === agent)?.bot; return caller === "claude" && bot === "duet" ? "duet" : caller; }
+  /** Bots read the reason when something isn't allowed, so it comes back as text. */
+  private told(work: () => unknown): string {
+    try { const r = work(); return typeof r === "string" ? r : JSON.stringify(r); } catch (e) { if (e instanceof Refused) return `Refused. ${e.message}`; throw e; }
+  }
+  private own(name: string) {
+    if (name === PREFS || name === FIXES) throw new Refused("Use the suggest tool for that.");
+    const s = this.get<Scan>("scan"), folders = this.get<Queues>("queues")?.folders ?? [];
+    if (!this.here().includes(name) && folders.includes(name)) throw new Refused(`The ${name} queue still lives in the my-queue repo. Use it there, and nothing was changed here.`);
+    if (!s?.agents.some((a) => a.name === name)) throw new Refused(`There is no agent called "${name}". Use its folder name in my-agents.`);
+  }
+  private between() { if (!this.here().includes(BOT_LANE)) throw new Refused("The bot-to-bot queue still lives in the my-queue repo. Use it there, and nothing was changed here."); }
+  private names() { return (this.get<Scan>("scan")?.agents ?? []).map((a) => a.name); }
+
+  addItems(caller: string, agent: string, items: Row[]) { return this.told(() => { this.own(agent); return this.work.add(agent, this.sender(caller, agent), items, this.limits()); }); }
+  queueFor(lane: string, agent: string, id: string) {
+    return this.told(() => {
+      if (lane === "bots") this.between(); else if (agent !== PREFS && agent !== FIXES) this.own(agent);
+      if (id) return this.work.full(lane === "bots" ? "bots" : "you", agent, id);
+      const list = lane === "bots" ? this.work.forAgents([agent]) : this.work.items(this.limits(), agent).map((i) => ({ id: i.id, title: i.title, action: i.action, status: i.rag, why: i.reason }));
+      return list.length ? list : "Nothing is open.";
+    });
+  }
+  async changeItem(agent: string, id: string, d: Row): Promise<string> {
+    const check = agent === FIXES && d.changes ? await this.editor(d.changes) : undefined;
+    return this.told(() => {
+      if (agent !== PREFS && agent !== FIXES) this.own(agent);
+      if (d.close) {
+        if (agent === PREFS || agent === FIXES) throw new Refused("Only the owner can close a suggestion.");
+        if (this.one("select 1 from decisions where agent = ? and item = ? and status in ('held', 'queued')", agent, id)) throw new Refused("The owner has answered this one and it is on its way to you. Wait for it.");
+        if (!String(d.reason ?? "").trim()) throw new Refused("Say why it is being closed.");
+        return this.work.close(agent, id, d.close, { final: d.final_text, note: d.reason }) ? "Closed." : "It isn't open, so there was nothing to close.";
+      }
+      if (check) this.work.rechange(agent, id, check);
+      this.work.change(agent, id, d);
+      return "Changed.";
+    });
+  }
+  /** Reads the agents repo as it is now, and returns the check for edits to one agent's files. */
+  private async editor(changes: unknown): Promise<(agent: string) => Change[]> {
+    const r = this.repos(), files = r ? await this.download(r.repo, r.token).catch(() => null) : null;
+    return (agent) => {
+      if (!files) throw new Refused("The agents repo couldn't be read just now, so the change can't be checked. Try once more. Nothing was added.");
+      const home = this.get<Scan>("scan")?.agents.find((a) => a.name === agent)?.home || `agents/${agent}/instructions.md`;
+      return checkChanges(changes, home.slice(0, home.lastIndexOf("/") + 1), files);
+    };
+  }
+  async suggest(caller: string, d: Row): Promise<string> {
+    const check = d.kind === "agent_fix" && d.talking === true ? await this.editor(d.changes) : undefined;
+    let made = { already: true, kind: "", id: "" };
+    const said = this.told(() => { made = this.work.suggest(this.sender(caller, String(d.from ?? "")), d, this.names(), this.limits(), check); return made.already ? "That suggestion is already waiting for the owner." : "Added to the owner's queue. It changes nothing until he approves it, so carry on as before."; });
+    if (!made.already) await this.notify("queue", made.kind === "rule" ? "Suggested rule" : "Suggested agent fix", String(d.title), "queue");
+    return said;
+  }
+  async leaveTask(caller: string, d: Row): Promise<string> {
+    let to = "", fresh = false;
+    const said = this.told(() => {
+      this.between();
+      const r = this.work.leave(this.sender(caller, String(d.from ?? "")), d, this.names(), this.limits());
+      [to, fresh] = [r.to, !r.already];
+      const picks = this.get<Scan>("scan")?.agents.find((a) => a.name === to)?.picks;
+      return { ...r, ...(!picks && { note: `${to} isn't set up to take work from other agents yet, so this may wait until the owner changes that.` }) };
+    });
+    const a = this.get<Scan>("scan")?.agents.find((x) => x.name === to);
+    // Duet has its call open already, and Muse finds it at its next check-in.
+    if (fresh && d.urgent && a?.picks && !["claude", "duet"].includes(a.bot)) await this.wake(a.bot, true);
+    return said;
+  }
+  claimTask(caller: string, agent: string, id: string) { return this.told(() => { this.between(); return this.work.claim(agent, id, this.sender(caller, agent)); }); }
+  finishTask(agent: string, id: string, claim: string, outcome: string, result: string) { return this.told(() => { this.between(); this.work.finish(agent, id, claim, outcome, result); return outcome === "put back" ? "Put back for the next run." : "Recorded."; }); }
 
   // Backup ---------------------------------------------------------------------
 
   /** Everything you wrote or that happened here. Never includes keys, tokens or phones. */
   backup() {
     return { app: "control-center", version: 1, made: now(), jobs: this.jobs().map(({ next, ...j }) => j), breaks: this.sql("select opened, agent, what, fix, fixed, came_back from breaks order by id"),
-      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), reports: this.sql("select at, bot, agent, title, body from reports order by at"), steps: this.steps().map(({ job, id, ...s }) => s), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
+      jobRuns: this.sql("select * from job_runs order by at"), runs: this.sql("select at, agent, status, summary from runs order by id"), reports: this.sql("select at, bot, agent, title, body from reports order by at"), steps: this.steps().map(({ job, id, ...s }) => s), work: this.work.backup(), here: this.here(), bots: this.bots().map(({ id, name, home }) => ({ id, name, home })), alerts: this.alerts() };
   }
   /** Adds the jobs and problems that aren't here already. Restored jobs stay off, and nothing here is overwritten. */
   async restore(d: Row): Promise<Result<{ jobs: number; breaks: number; reports: number }>> {
@@ -784,6 +932,9 @@ export class Center extends DurableObject<Env> {
         if (typeof s?.name !== "string" || typeof s.what !== "string" || !Array.isArray(s.inputs) || had.has(s.name.toLowerCase())) continue;
         this.sql("insert into steps values(?,?,?,?,?,?)", crypto.randomUUID().slice(0, 8), short(s.name, 80), this.bots().some((b) => b.id === s.bot) ? s.bot : "claude", JSON.stringify(s.inputs.map(String)), s.what.slice(0, 30_000), now());
       }
+      for (const r of Array.isArray(d.work) ? d.work : []) this.work.restore(r);
+      // Without this, a restored queue would be read from the repo as well.
+      if (Array.isArray(d.here)) this.set("here", [...new Set([...this.here(), ...d.here.filter((n: unknown) => typeof n === "string")])]);
       return { jobs, breaks, reports };
     });
   }
@@ -811,7 +962,7 @@ export class Center extends DurableObject<Env> {
   /** Makes the key a bot signs in with when it can't use the sign-in page. Only its hash is kept. */
   async makeKey(bot: string): Promise<Result<{ key: string }>> {
     return this.wrap(async () => {
-      if (!this.one("select 1 from bots where id = ?", bot)) throw new UserError("That bot isn't set up.");
+      if (bot !== ARCHIVE && !this.one("select 1 from bots where id = ?", bot)) throw new UserError("That bot isn't set up.");
       const key = KEY_PREFIX + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
       this.sql("insert or replace into keys values(?,?,?)", bot, await hex(key), now());
       return { key };

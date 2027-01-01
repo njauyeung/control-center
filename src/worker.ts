@@ -1,6 +1,6 @@
 /** The front door: sign-in, the page, its API, and the connector bots use. */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
-import { Center, type Env, type Result } from "./center.ts";
+import { ARCHIVE, Center, type Env, type Result } from "./center.ts";
 import { botFrom, KEY_PREFIX } from "./bots/index.ts";
 import { mcp } from "./mcp.ts";
 
@@ -52,6 +52,9 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "decide": return out(await c.decide(d));
     case "instruct": return out(await c.instruct(d));
     case "send-held": return out(await c.sendHeld(s("bot")));
+    case "queue-move": return out(await c.moveQueue(s("name")));
+    case "task-back": await c.taskBack(s("agent"), s("id")); return json({ ok: true });
+    case "task-cancel": return out(await c.taskCancel(s("agent"), s("id")));
     case "undecide": await c.undecide(s("id")); return json({ ok: true });
     case "channel-test": return out(await c.testChannel(s("name")));
     case "change": return out(await c.changeRoutine(s("id"), s("action"), s("detail")));
@@ -137,7 +140,14 @@ export default {
     const url = new URL(request.url), key = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
     if (url.pathname === "/mcp" && key.startsWith(KEY_PREFIX)) {
       const bot = await center(env).keyOwner(key);
-      return bot ? mcp(request, center(env), bot) : json({ error: "That key was replaced or removed. Make a new one in Control Center." }, 401);
+      return bot && bot !== ARCHIVE ? mcp(request, center(env), bot) : json({ error: "That key was replaced or removed. Make a new one in Control Center." }, 401);
+    }
+    // The queue repo's daily run. It reads finished work, saves it, then says what it saved.
+    if (url.pathname === "/archive") {
+      if (!key.startsWith(KEY_PREFIX) || (await center(env).keyOwner(key)) !== ARCHIVE) return json({ error: "That key can't read the archive. Make one in Control Center, under Settings, Queues." }, 401);
+      if (request.method === "GET") return json(await center(env).archive());
+      const d = await request.json<{ saved?: unknown }>().catch(() => ({ saved: null }));
+      return Array.isArray(d.saved) ? json(await center(env).archived(d.saved.filter((p): p is string => typeof p === "string"))) : json({ error: "Send the paths that were saved." }, 400);
     }
     return provider(url.origin).fetch(request, env, ctx);
   },

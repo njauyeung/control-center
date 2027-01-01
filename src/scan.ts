@@ -12,7 +12,11 @@ export type Agent = {
 export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
 export type Item = {
   id: string; agent: string; title: string; rag: string; reason: string; action: string; added: string; expires?: string; link: string; draft: string; subject: string; check: string; bot: string; sentBy: string; about: About;
+  /** Kept in this app's own database, not in the queue repo. */ here?: boolean;
+  /** Only for a rule or an agent fix a bot proposes. */ suggestion?: Suggestion;
 };
+/** `applies_to` is what a rule helps. `agent` and `changes` are what a fix edits. `said` is the owner's own words. */
+export type Suggestion = { kind: "rule" | "agent_fix"; applies_to: string[]; why: string; said: string; topic?: string; agent?: string; changes?: { file: string; before: string; after: string }[] };
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
   person: string; role: string; company: string; profile: string; url: string;
@@ -82,7 +86,7 @@ function reads(folder: string, files: Map<string, string>, text: string, own: st
   return [[...found.values()].sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)), [...missing].sort()];
 }
 
-const REPORTS = "Reports tab", PICKS = /\bbot-queues\/|\bbot_queue\.py\b/;
+const REPORTS = "Reports tab", PICKS = /\bbot-queues\/|\bbot_queue\.py\b|\bclaim_task\b/;
 /** What to call the thing in the first column of a Connections table. */
 function called(cell: string): string[] {
   const repo = cell.match(/`[\w-]+\/([\w.-]+)`/)?.[1], page = cell.match(/^Claude artifact.*\(([^)]+)\)/)?.[1];
@@ -155,11 +159,14 @@ function items(folder: string, agent: string, files: Map<string, string>): Item[
     let d: Record<string, unknown>;
     try { d = JSON.parse(raw); } catch { return []; }
     if (!d || typeof d !== "object" || Array.isArray(d)) return [];
-    const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
-    const file = p.split("/").pop()!.replace(/\.json$/, "");
-    return [{ id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
-      action: s("action"), added: s("added"), expires: date(s("expires")), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) }];
+    return [toItem(d, agent, p.split("/").pop()!.replace(/\.json$/, ""))];
   });
+}
+/** One item as the page shows it, from the fields a bot wrote. */
+export function toItem(d: Record<string, unknown>, agent: string, file: string): Item {
+  const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
+  return { id: s("id") || file, agent, title: s("title") || file, rag: s("rag").toLowerCase(), reason: s("rag_reason"),
+      action: s("action"), added: s("added"), expires: date(s("expires")), link: s("action_link") || s("link"), draft: s("draft"), check: [CLOSED.test(str((d.details as any)?.notes)) && "Posting may be closed", s("blocked") || s("check")].filter(Boolean).join(" · "), subject: typeof (d.details as any)?.subject === "string" ? (d.details as any).subject : "", bot: s("bot"), sentBy: s("sent_by") || s("bot"), about: about(d) };
 }
 
 export function scan(files: Map<string, string>, bots: Bot[], fallback: string, repo: string): Scan {
@@ -182,7 +189,7 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
   return { agents, queue: urgentFirst(queue) };
 }
 
-function urgentFirst(queue: Item[]): Item[] {
+export function urgentFirst(queue: Item[]): Item[] {
   const rank: Record<string, number> = { red: 0, amber: 1, green: 2 };
   return queue.sort((a, b) => (rank[a.rag] ?? 3) - (rank[b.rag] ?? 3) || a.added.localeCompare(b.added));
 }
@@ -190,7 +197,7 @@ function urgentFirst(queue: Item[]): Item[] {
 /** A repo that holds only open items, in one folder per agent: queues/<agent>/*.json. A folder can be empty. */
 export type Queues = { folders: string[]; items: Item[]; tasks?: Task[]; decided?: Closed[]; done?: Closed[] };
 /** Work one agent leaves for another, in bot-queues/<receiving agent>/. It never waits for the owner. */
-export type Task = { id: string; from: string; to: string; sentBy: string; title: string; action: string; notes: string; link: string; added: string; expires: string; started: string; startedBy: string };
+export type Task = { id: string; from: string; to: string; sentBy: string; title: string; action: string; notes: string; link: string; added: string; expires: string; started: string; startedBy: string; here?: boolean };
 /** One finished line, from either log. `to` and `by` are only there for work between bots. */
 export type Closed = { day: string; title: string; outcome: string; from: string; sentBy: string; to: string; by: string; result: string; file: string };
 export function readQueues(files: Map<string, string>): Queues {
