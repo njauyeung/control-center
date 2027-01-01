@@ -579,6 +579,10 @@ const V = {
           if (!confirm(`Move ${h.name === "bot-to-bot" ? "the queue between bots" : h.name} here? Its open items come along. It can’t be moved back, so first make sure the instructions in your repos tell the bots to use the Control Center tools for it.`)) return;
           const { moved } = await api("queue-move", { name: h.name }); await load(); say(`Moved ${n(moved, "item")}`);
         }) }, "Move here"))),
+        S.homes.some((h) => !h.here) && line("All of them", `${n(S.homes.filter((h) => !h.here).length, "queue")} still in the repo`, el("button", { class: "btn pri", type: "button", onclick: act(async () => {
+          if (!confirm(`Move ${S.homes.filter((h) => !h.here).map((h) => h.name).join(", ")} here? Their open items and your unsent answers come along. This can’t be undone.`)) return;
+          const { moved, waiting } = await api("queue-move", { name: "*" }); await load(); say(waiting.length ? `Moved ${n(moved, "item")}. A bot is busy with ${waiting.join(", ")}, so try again in a few minutes.` : `Moved ${n(moved, "item")}`);
+        }) }, "Move all")),
         line("Archive", S.archived ? `Last saved to GitHub ${when(S.archived)}` : S.archiveKey ? "Waiting for its first daily run" : "Needs a key, so finished work can be saved to GitHub", el("button", { class: "btn", type: "button", onclick: act(async () => {
           if (S.archiveKey && !confirm("Make a new key? The old one stops working.")) return;
           const { key } = await api("key", { id: "archive" }); await navigator.clipboard.writeText(key); await load();

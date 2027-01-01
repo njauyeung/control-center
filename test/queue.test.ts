@@ -45,7 +45,7 @@ test("until a queue moves, bots are sent back to the repo", async () => {
 });
 
 test("a queue moves with its open items, once, and a new agent starts here", async () => {
-  assert.deepEqual(await ok("queue-move", { name: "notes" }), { moved: 1 });
+  assert.deepEqual(await ok("queue-move", { name: "notes" }), { moved: 1, waiting: [] });
   assert.match((await app.call("queue-move", { name: "notes" })).body.error, /already lives here/);
   assert.match((await app.call("queue-move", { name: "made-up" })).body.error, /isn't in your queue repo/);
   await ok("refresh", {});
@@ -77,7 +77,7 @@ test("an approved item is handed over once with its exact text, and closes itsel
 });
 
 test("ten runs reach for one task at the same moment, and one gets it", async () => {
-  assert.deepEqual(await ok("queue-move", { name: "bot-to-bot" }), { moved: 1 });
+  assert.deepEqual(await ok("queue-move", { name: "bot-to-bot" }), { moved: 1, waiting: [] });
   const { id } = await use(grok, "leave_task", { from: "ideas", to: "notes", title: "Race", action: "Do it once", ref: "r", details: { handle: "sam", expires_at: "2027-01-02T09:00:00-05:00" } });
   const all = await Promise.all(Array.from({ length: 10 }, (_, n) => use(n % 2 ? muse : claude, "claim_task", { agent: "notes", id })));
   const won = all.filter((x) => x.claim);
@@ -130,7 +130,9 @@ test("a suggestion waits for the owner, and turning it down needs no bot", async
 });
 
 test("answers for plain Claude go out as one run", async () => {
-  await ok("queue-move", { name: "outlook" });
+  await ok("queue-move", { name: "*" });
+  assert.ok((await state()).homes.every((h: any) => h.here));
+  assert.match((await app.call("queue-move", { name: "*" })).body.error, /already lives here/);
   const { added } = await use(claude, "add_to_queue", { agent: "outlook", items: [{ title: "One", action: "a", draft: "A" }, { title: "Two", action: "b" }] });
   assert.match((await app.call("decide", { agent: "outlook", id: added[0], action: "approve", text: "A" })).body.error, /Settings|Connect/i);
   await ok("runner", { bot: "claude", url: "https://api.anthropic.com/v1/claude_code/routines/abc/fire", key: "sk-ant-oat01-x" });
@@ -155,7 +157,7 @@ test("the archive key collects finished work and nothing else", async () => {
   assert.equal((await fetch(`${app.url}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: "{}" })).status, 401);
   const a: any = await (await call(key)).json();
   assert.ok(a.records.some((r: any) => /^history\/notes\/\d{4}-\d\d\/.*\.json$/.test(r.path) && r.record.final === "My words" && r.record.edited));
-  assert.deepEqual([a.clear.sort(), a.here], [["bot-queues/notes/t.json", "queues/notes/old.json"], ["notes", "bot-to-bot", "outlook"]]);
+  assert.deepEqual([a.clear.sort(), a.here], [["bot-queues/notes/t.json", "queues/notes/old.json"], ["notes", "bot-to-bot", "ideas", "outlook"]]);
   assert.equal((await call(key, { saved: [...a.records.map((r: any) => r.path), ...a.clear] })).status, 200);
   const b: any = await (await call(key)).json(), s = await state();
   assert.deepEqual([b.records, b.clear, !!s.archived, JSON.stringify(s).includes(key)], [[], [], true, false]);

@@ -34,6 +34,8 @@ const MINUTE = 60_000, REPORT_MAX = 100_000;
 const FIX = "fix:";
 /** Marks a job made from a step on the workflow map, followed by which one. */
 const STEP = "step:";
+/** Moves every queue that is still in the repo. */
+const EVERY = "*";
 /** The key the queue repo's daily archive run signs in with. It can only collect finished work. */
 export const ARCHIVE = "archive";
 
@@ -801,17 +803,19 @@ export class Center extends DurableObject<Env> {
     return [{ name: BOT_LANE, here: here.includes(BOT_LANE), open: this.tasks().length }, ...names.map((name) => ({ name, here: here.includes(name), open: queue.filter((i) => i.agent === name).length }))];
   }
   /** Moves one queue out of the repo for good. Its open items come along with the same ids, so answers already given still fit. */
-  async moveQueue(name: string): Promise<Result<{ moved: number }>> {
+  async moveQueue(name: string): Promise<Result<{ moved: number; waiting: string[] }>> {
     return this.wrap(async () => {
-      const r = this.repos(), here = this.here(), known = this.homes(this.get<Queues>("queues")).find((h) => h.name === name);
-      if (!known) throw new UserError("That queue isn't in your queue repo. Refresh the page.");
-      if (known.here) throw new UserError("That queue already lives here.");
+      const r = this.repos(), all = this.homes(this.get<Queues>("queues")), known = all.find((h) => h.name === name);
+      if (!known && name !== EVERY) throw new UserError("That queue isn't in your queue repo. Refresh the page.");
+      const left = name === EVERY ? all.filter((h) => !h.here).map((h) => h.name) : known!.here ? [] : [name];
+      if (!left.length) throw new UserError(name === EVERY ? "Every queue already lives here." : "That queue already lives here.");
       if (!r?.queue) throw new UserError("Connect your queue repo first.");
-      if (this.one("select 1 from decisions where agent = ? and status = 'started'", name)) throw new UserError("A bot is working on one of its items. Wait for it to report back, then move it.");
       const files = await this.download(r.queue, r.token);
-      // Nothing waits between these two, so the queue never has two homes or none.
-      const moved = this.ctx.storage.transactionSync(() => { this.set("here", [...here, name]); return this.work.adopt(files, [name]); });
-      return { moved };
+      // Nothing waits from here on, so a queue never has two homes or none.
+      const busy = left.filter((n) => this.one("select 1 from decisions where agent = ? and status = 'started'", n)), go = left.filter((n) => !busy.includes(n));
+      if (!go.length) throw new UserError("A bot is working on one of its items. Wait for it to report back, then move it.");
+      const moved = this.ctx.storage.transactionSync(() => { this.set("here", [...new Set([...this.here(), ...go])]); return this.work.adopt(files, go); });
+      return { moved, waiting: busy };
     });
   }
   taskBack(agent: string, id: string) { this.work.reopen(agent, id); }

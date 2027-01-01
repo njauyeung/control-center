@@ -74,6 +74,19 @@ test("items for the owner are checked together, cleaned and coloured by age", ()
   refused(() => work.add("jobs", "duet", [{ title: "x", action: "y", expires: "soon" }], LIMITS), /isn't a date/);
 });
 
+test("an agent can keep its own ids, and one record never shows up twice", () => {
+  const { work } = open(), x = { id: "1234_a.b", ref: "1234", title: "Reply", action: "Post it", details: { likes: 1, name: "Sam" } };
+  assert.deepEqual(work.add("jobs", "grok-bot", [x], LIMITS).added, ["1234_a.b"]);
+  assert.equal(work.add("jobs", "grok-bot", [{ ...x, ref: "" }], LIMITS).already, 1);
+  refused(() => work.add("jobs", "grok-bot", [{ ...x, id: "../up" }], LIMITS), /can't be an id/);
+  const file = (id: string) => new Map([[`queues/jobs/${id}.json`, JSON.stringify({ id, title: "Reply", action: "a", source: { ref: "1234" } })]]);
+  assert.equal(work.adopt(file("sam-1234"), ["jobs"]), 0);
+  work.change("jobs", "1234_a.b", { details: { likes: 5 } });
+  assert.deepEqual(work.full("you", "jobs", "1234_a.b").details, { likes: 5, name: "Sam" });
+  work.close("jobs", "1234_a.b", "rejected");
+  assert.equal(work.add("jobs", "grok-bot", [x], LIMITS).already, 1);
+});
+
 test("what one agent needs is a fix, and what several need is a rule", () => {
   const { work } = open(), s = (x: object) => work.suggest("claude", { talking: true, title: "Pull five documents", proposal: "Pull 5 documents, not 10.", why: "It pulled 10.", ...x }, agents, LIMITS, (a) => [{ file: `agents/${a}/instructions.md`, before: "10", after: "5" }]);
   refused(() => s({ kind: "rule", applies_to: ["everything"], talking: false }), /live conversation/);

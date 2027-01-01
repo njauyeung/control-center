@@ -34,7 +34,7 @@ const now = () => new Date().toISOString();
 export const today = (at: string | number | Date = Date.now()) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
 const plus = (day: string, days: number) => new Date(Date.parse(day + "T12:00Z") + days * 864e5).toISOString().slice(0, 10);
 const slug = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
-const NAME = /^[a-z0-9][a-z0-9-]*$/;
+const NAME = /^[a-z0-9][a-z0-9-]*$/, ITEM_ID = /^[A-Za-z0-9][\w.-]*$/;
 const str = (v: unknown, most = TEXT) => (typeof v === "string" ? v.trim().slice(0, most) : "");
 /** Email addresses stay in the source, never in the queue or its history. */
 function scrub<T>(v: T): T {
@@ -120,12 +120,14 @@ export class Work {
         schema: 1, agent, sent_by: sentBy, title, action, ...Object.fromEntries(["link", "action_link", "person", "company", "role", "draft", "check", "blocked"].map((k) => [k, str(v[k]) || null])),
         source: { system: ref ? "control-center" : "manual", ref: ref || null }, details: { ...(v.details && typeof v.details === "object" && !Array.isArray(v.details) ? v.details : {}), ...(v.subject && { subject: str(v.subject, 500) }) },
       });
-      return { title, ref, d, expires: expiry(agent, v.expires, limits) };
+      const id = str(v.id, 120);
+      if (id && !ITEM_ID.test(id)) throw new Refused(`"${id}" can't be an id. Use letters, digits, dots, dashes and underscores. Nothing was added.`);
+      return { id, title, ref, d, expires: expiry(agent, v.expires, limits) };
     });
     const added: string[] = [];
     for (const x of ready) {
-      if (this.had("you", agent, x.ref)) continue;
-      const id = this.newId("you", agent, x.title);
+      if (this.had("you", agent, x.ref) || (x.id && this.row("you", agent, x.id))) continue;
+      const id = x.id || this.newId("you", agent, x.title);
       this.put("you", agent, id, x.ref, x.d, today(), x.expires);
       added.push(id);
     }
@@ -135,7 +137,7 @@ export class Work {
     const r = this.open("you", agent, id), d = JSON.parse(r.data), set: Row = {};
     for (const k of ["title", "action", "link", "person", "company", "role", "draft", "check", "blocked"]) if (typeof v[k] === "string") set[k] = str(v[k]) || null;
     if (set.title === null || set.action === null) throw new Refused("An item needs a title and an action. Nothing was changed.");
-    const details = { ...d.details, ...(typeof v.subject === "string" && { subject: str(v.subject, 500) }) };
+    const details = { ...d.details, ...(v.details && typeof v.details === "object" && !Array.isArray(v.details) ? v.details : {}), ...(typeof v.subject === "string" && { subject: str(v.subject, 500) }) };
     this.sql("update work set data = ?, updated = ? where lane = 'you' and agent = ? and id = ?", JSON.stringify(scrub({ ...d, ...set, details })), now(), agent, id);
   }
   /** Replaces the edits in a fix the owner asked to have rewritten. */
@@ -280,6 +282,8 @@ export class Work {
       let d: Row;
       try { d = JSON.parse(raw); } catch { continue; }
       if (!d || typeof d !== "object" || Array.isArray(d) || this.row(lane ? "bots" : "you", agent, id)) continue;
+      // The same record may already have come through the connector under another id.
+      if (this.had(lane ? "bots" : "you", agent, str(lane ? d.ref : d.source?.ref, 300))) continue;
       const day = (v: unknown) => (/^\d{4}-\d\d-\d\d$/.test(String(v)) ? String(v) : "");
       if (d.status === "started") d.notes = [d.notes, `${d.started_by} started this on ${d.started}, before the queue moved here. Check what is already done.`].filter(Boolean).join("\n\n");
       this.put(lane ? "bots" : "you", agent, id, str(lane ? d.ref : d.source?.ref, 300), { ...d, status: undefined, started: undefined, started_by: undefined }, day(d.added) || today(), day(d.expires), 1);

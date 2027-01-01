@@ -49,7 +49,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
     inputSchema: z.object({
       agent: z.string().describe("The agent's folder name in my-agents"),
       items: z.array(z.object({
-        title: z.string(), action: z.string().describe("What happens if he approves"), draft: z.string().optional().describe("The exact text he would approve"), subject: z.string().optional(),
+        id: z.string().optional().describe("Only when your own records use one, such as a post's id. His answer comes back with it"), title: z.string(), action: z.string().describe("What happens if he approves"), draft: z.string().optional().describe("The exact text he would approve"), subject: z.string().optional(),
         person: z.string().optional(), company: z.string().optional(), role: z.string().optional(), link: z.string().optional(), check: z.string().optional().describe("Something to verify first"), blocked: z.string().optional().describe("Why it can't move"),
         ref: z.string().optional().describe("The record it came from. The same ref is never added twice"), expires: z.string().optional().describe("Last useful day, YYYY-MM-DD, or never"), details: z.record(z.string(), z.unknown()).optional(),
       })).min(1),
@@ -66,7 +66,7 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
     title: "Change an item", annotations: write,
     description: "Change an item in the owner's queue, such as a rewritten draft, or close one that no longer needs him. Don't close an item he answered in the app: log_run does that.",
     inputSchema: z.object({
-      agent: z.string(), id: z.string(), title: z.string().optional(), action: z.string().optional(), draft: z.string().optional(), subject: z.string().optional(), link: z.string().optional(), check: z.string().optional(), blocked: z.string().optional(),
+      agent: z.string(), id: z.string(), title: z.string().optional(), action: z.string().optional(), draft: z.string().optional(), subject: z.string().optional(), link: z.string().optional(), check: z.string().optional(), blocked: z.string().optional(), details: z.record(z.string(), z.unknown()).optional().describe("Only the fields that change"),
       changes: z.array(z.object({ file: z.string().describe("Path in my-agents, inside that agent's folder"), before: z.string().describe("The exact text there now, enough of it to appear only once"), after: z.string().describe("What replaces it") })).optional().describe("Only to rewrite an agent fix: all of its edits again"),
       close: z.enum(["withdrawn", "approved", "rejected", "done by hand"]).optional().describe("withdrawn when it is no longer needed. The others only when he told you so himself, in chat"),
       reason: z.string().optional().describe("Needed to close: why, or what he said"), final_text: z.string().optional(),
