@@ -18,14 +18,14 @@ If you can't find wait_for_work, tell me that instead.`;
 /** Comes with the work, so it can change without anyone pasting it again. */
 const RULES = `The owner made these choices in Control Center. Each one covers only its own item.
 
-"decisions" are answers to items in a channel's queue. "item" is the item's id in my-queue, and "shown" is the draft the owner was looking at.
+"decisions" are answers to items in a channel's queue. "item" is the item's id, and "shown" is the draft the owner was looking at.
 - approve: do what the channel's instructions say happens after an approval, for this item only. Use "text" and "subject" word for word when they are there, because the owner may have edited them. First check the item is still open and hasn't already been done. If it was replied to, bounced, already sent, or its draft no longer matches "shown", don't do it. Report waiting and say why. If you need a yes from the owner before a send, a delete or a payment, ask once in the channel and report waiting. After the yes, do it and report ok with the same id.
 - skip: do what the instructions say happens when the owner drops or deletes an item.
 - manual: the owner has already done this one himself. Record it as the instructions say, and do nothing else.
-- revise: rewrite the draft as "note" asks, put the new draft where the channel keeps it, and leave the item open. Send nothing.
+- revise: rewrite the draft as "note" asks, save it with change_item and wherever else the channel keeps it, and leave the item open. Send nothing.
 - test: do nothing except call log_run with this item's id, status ok, and "text" copied into the summary.
 
-After each approve, skip, manual or revise, record it in the channel's live source as the instructions describe. After an approve, skip or manual, before you sync, save the answer in my-queue with \`python3 tools/queue_items.py decided <agent> <item> approve|skip|manual\`, adding \`--final-file\` with a file holding "text" and \`--subject\` when they are there. Then sync that agent's folder, and commit history/ along with it, so the item closes and its record is kept. After a revise, only sync, so it shows the new draft. Then call log_run with agent set to the decision's "id": ok when it is done, failed when it isn't, waiting when you need the owner. Say in one plain sentence what happened.
+After each approve, skip, manual or revise, record it in the channel's live source as the instructions describe. Then call log_run with agent set to the decision's "id": ok when it is done, failed when it isn't, waiting when you need the owner. Say in one plain sentence what happened.
 
 - instruction: "note" is the owner's own words. Do exactly what it says and nothing more. "listed" is the numbered list the owner was looking at, so "1-3" means those three items. If it approves listed items as they are, treat each one as an approve with that item's text and subject. If it isn't clear which items, which schedule or what to do, do none of it. Report waiting and ask one short question.
 

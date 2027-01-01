@@ -104,7 +104,7 @@ function flow(meta: Record<string, string>, body: string, own: string): Flow {
   let asks = false;
   for (const [app = "", used = "", access = ""] of rows) {
     const use = plain(used);
-    if (/control center/i.test(app)) { if (/save_report/.test(used)) writes.set(REPORTS, { use: "The full report", asks: false }); continue; }
+    if (/control center/i.test(app)) { asks ||= /\badd_to_queue\b/.test(used + access); if (/save_report/.test(used)) writes.set(REPORTS, { use: "The full report", asks: false }); continue; }
     if (/my-queue\b/.test(app)) { asks ||= !/^[^.]*\bbot(-| )queue/i.test(used); continue; }
     if (/approval surface/i.test(used)) { asks = true; continue; }
     // Every agent reads these two, so drawing them each time would only add noise.

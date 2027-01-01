@@ -182,6 +182,8 @@ test("work between bots is read apart from what waits for the owner", () => {
 test("an agent says whether it picks up other agents' work, and that never counts as waiting for the owner", () => {
   const read = (use: string, body = "") => scan(new Map([["agents/a/instructions.md", `Go. ${body}\n\n## Connections\n| App | Used for | Access |\n|---|---|---|\n| GitHub \`me/my-queue\` | ${use} | write |\n`]]), [{ id: "duet", name: "Duet" }] as any, "duet", "me/my-agents").agents[0];
   assert.deepEqual([read("Bot queue: work from other agents", "Work `bot-queues/a/`.").picks, read("Bot queue: work from other agents").flow.asks], [true, false]);
+  const here = scan(new Map([["agents/a/instructions.md", "Go.\n\n## Connections\n| App | Used for | Access |\n|---|---|---|\n| Control Center connector | the queue | `read_queue`, `add_to_queue` |\n"]]), [{ id: "duet", name: "Duet" }] as any, "duet", "me/my-agents").agents[0];
+  assert.equal(here.flow.asks, true);
   assert.deepEqual([read("Open items").picks, read("Open items").flow.asks], [false, true]);
 });
 

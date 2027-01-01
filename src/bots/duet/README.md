@@ -11,7 +11,7 @@ Duet's main channel, Everything, is the dispatcher, the same way one main Grok b
 1. Everything calls `wait_for_work` with channel "everything". It gets a task at once and sits idle. Checking on the task doesn't use the model.
 2. The owner answers a queue item, writes an instruction in their own words, or changes a schedule.
 3. The task completes with that work, each piece marked with its channel. Everything passes it on word for word and waits again straight away.
-4. The channel does the work, updates its live source and `my-queue`, and reports each item with `log_run`.
+4. The channel does the work, updates its live source, and reports each item with `log_run`.
 
 Nothing is lost if a hand-off fails. Every item has its own id, and the owner is told when one hasn't been reported within three hours.
 

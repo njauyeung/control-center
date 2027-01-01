@@ -47,6 +47,8 @@ Tasks can live in a repo of their own, so bots can update tasks without being ab
 
 The same repo can hold a second queue, for work one bot leaves for another: `bot-queues/<receiving agent>/*.json`, with `from`, `sent_by`, `title`, `action`, `status` (`open` or `started`), `started`, `started_by`, `added`, `link` and `notes`. It never waits for you. An item in either queue can have an `expires` date (YYYY-MM-DD), which is shown on it; the queue repo clears it, not this app. Finished work is read from `history/log.csv` (what you decided) and `bot-history/log.csv` (what bots did for each other). An agent is shown as able to pick work up when its instructions mention `bot-queues/`.
 
+Settings can move each queue, or all of them, into this app. Bots then use the connector, and the repo becomes the archive: an action there collects finished work once a day.
+
 Your GitHub token needs read access to both repos.
 
 ## Your preferences repo
