@@ -955,7 +955,7 @@ const V = {
     ];
     /** One line on where each bot stands. */
     const status = (b) => {
-      if (b.id === "duet") { const h = S.hub; return b.tested ? ["green", h.state === "listening" ? "Ready, listening" : "Ready, wakes by doorbell"] : h.state === "listening" ? (h.tested ? ["green", "Listening"] : ["amber", "Listening, not tested"]) : h.state === "stopped" ? ["red", "Stopped listening"] : h.state ? ["red", "Can’t stay connected"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"]; }
+      if (b.id === "duet") { const h = S.hub; return b.tested ? ["green", "Ready"] : h.state === "listening" ? (h.tested ? ["green", "Ready"] : ["amber", "Listening, not tested"]) : h.state === "stopped" ? ["red", "Stopped listening"] : h.state ? ["red", "Can’t stay connected"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"]; }
       return b.tested ? ["green", "Ready"] : b.linked ? ["amber", "Not tested"] : b.seen ? ["amber", "Connected, not tested"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"];
     };
     const file = el("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: act(async () => {
