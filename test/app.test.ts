@@ -338,6 +338,43 @@ test("Everything takes work for every channel, and plain instructions with the l
   await duet.close();
 });
 
+test("Duet's doorbell rings only when Everything isn't listening, and once until the work is collected", async () => {
+  const BELL = "https://api.anthropic.com/v1/claude_code/routines/trig_bell/fire", rings = () => app.sent.filter((x) => x.url === BELL).length, listed = async () => (await state()).bots.find((b: any) => b.id === "duet");
+  const collect = async () => JSON.parse(await tool("wait_for_work", { channel: "everything" })), tell = (text: string) => app.call("instruct", { text });
+  assert.match((await app.call("runner", { bot: "duet", url: "https://evil.test/x", key: "k" })).body.error, /Fire URL/);
+  assert.equal((await app.call("runner", { bot: "duet", url: BELL, key: "sk-ant-oat01-bell" })).status, 200);
+  const tasks = new TasksClientExtension(), duet = new NewClient({ name: "duet", version: "1" }, { extensions: [tasks], versionNegotiation: { mode: "auto" } } as any);
+  await duet.connect(new NewTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${claudeKey}` } } }));
+  const open = async () => { const r: any = await tasks.callTool({ name: "wait_for_work", arguments: { channel: "everything" } }); return (r.task ?? r).taskId as string; };
+
+  // The test ends the open call, so the answer can only have come through the doorbell.
+  const held = await open();
+  assert.equal((await app.call("runner-test", { bot: "duet" })).status, 200);
+  assert.deepEqual([rings(), ((await tasks.get(held)) as any).status, (await listed()).tested], [1, "cancelled", ""]);
+  assert.match(((await tasks.get(held)) as any).statusMessage, /No other session holds it.*call wait_for_work again/);
+  const [t] = (await collect()).decisions;
+  await tool("log_run", { agent: t.id, status: "ok", summary: t.text });
+  assert.ok((await listed()).tested);
+
+  // Listening: the open call brings the work, and nothing rings.
+  const live = await open();
+  assert.equal((await tell("While listening")).status, 200);
+  assert.equal(rings(), 1);
+  await tasks.cancel(live);
+  // Not listening: one ring, however much is added, until it is collected.
+  await tell("One"); await tell("Two");
+  assert.equal(rings(), 2);
+  assert.equal((await collect()).decisions.length, 3);
+  await tell("Three");
+  assert.equal(rings(), 3);
+  await collect();
+  assert.match(await tool("wait_for_work", { channel: "everything" }), /Nothing is waiting/);
+  assert.ok(!(await state()).findings.some((f: any) => /Duet isn't listening/.test(f.title)));
+  assert.ok(!JSON.stringify(await state()).includes("oat01-bell"));
+  assert.equal((await app.call("runner-drop", { bot: "duet" })).status, 200);
+  await duet.close();
+});
+
 test("Grok Bot is woken, and only gets changes for its own schedules", async () => {
   assert.equal((await app.call("runner", { bot: "grok-bot", url: "https://evil.test/x", key: "k" })).status, 400);
   await app.call("runner", { bot: "grok-bot", url: "https://api2.cursor.sh/automations/webhook/abc", key: "crsr_secret" });

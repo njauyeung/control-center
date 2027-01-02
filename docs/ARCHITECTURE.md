@@ -67,6 +67,10 @@ Muse can't be woken, so something on its side polls `GET /api/muse/ping` every m
 - Database triggers move it, in the same write as the change. A new kind of work that `get_work` hands over needs its table added in `ping.ts`.
 - An answer counts once the owner sends it. While it is held in Pending, `get_work` wouldn't hand it over either.
 
+## Waking Duet
+
+Duet normally holds a call open, which costs nothing. When it doesn't, `knock()` fires a scheduled task in its main chat, and that makes it collect. It rings once until the work is taken, and three times at most. See `src/bots/duet/README.md`.
+
 ## Waking Dots
 
 Dots signs up for one event, `work.waiting`, through the connector (MCP Events). This app checks that the address it gives answers, keeps the sign-up until it runs out, and sends a signed note when work arrives. The note is only a count.

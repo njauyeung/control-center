@@ -35,6 +35,9 @@ const hex = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const MINUTE = 60_000, REPORT_MAX = 100_000;
+/** How often Duet's doorbell rings for the same work before the owner is told, and when to look at it again. */
+const RINGS = 3;
+type Bell = { rings: number; next: number };
 /** Marks a run that fixes a problem, followed by which one. */
 const FIX = "fix:";
 /** Names the run that carries the owner's message to Claude. */
@@ -334,7 +337,7 @@ export class Center extends DurableObject<Env> {
     const kept = this.one("select count(*) c, min(at) at from decisions where status = 'held'")!;
     if (kept.c && Date.now() - Date.parse(kept.at) > 864e5) out.push({ level: "look", title: `${kept.c} answer${kept.c === 1 ? " hasn't" : "s haven't"} been sent`, detail: "They wait in Pending, on the Queue page, until you send them." });
     const hub = this.ear(HUB);
-    if (hub.state !== "listening" && (hub.state || hub.test?.status === "queued")) out.push({ level: hub.tested ? "fix" : "look", title: "Duet isn't listening", detail: `${hub.state === "can't wait" ? "Everything connected, but it can't stay connected" : hub.state ? "Everything stopped listening" : "Everything hasn't connected yet"}${hub.seen ? ` (${hub.seen})` : ""}. Send it the message in Settings, under Duet.` });
+    if (hub.state !== "listening" && !this.belled() && (hub.state || hub.test?.status === "queued")) out.push({ level: hub.tested ? "fix" : "look", title: "Duet isn't listening", detail: `${hub.state === "can't wait" ? "Everything connected, but it can't stay connected" : hub.state ? "Everything stopped listening" : "Everything hasn't connected yet"}${hub.seen ? ` (${hub.seen})` : ""}. Send it the message in Settings, under Duet.` });
     // Jobs here count as live schedules, so an agent that runs as one isn't reported as missing.
     const here: Routine[] = jobs.map((x) => ({ id: x.id, bot: x.bot, name: x.name, schedule: "", enabled: true, nextRun: "", lastRun: "", lastStatus: "", apps: [], prompt: "" }));
     out.push(...findings(s, [...outside, ...here], this.get<string>("routines-seen") ?? ""));
@@ -456,6 +459,7 @@ export class Center extends DurableObject<Env> {
   }
   /** The work is already waiting, so a wake-up that fails loses nothing. The bot can still collect it later. */
   private async wake(bot: string, unattended: boolean) {
+    if (bot === "duet") return this.knock(unattended);
     const limit = adapter(bot)?.events;
     if (limit) {
       const told = await this.ears.ring(bot, this.waitingFor(bot), limit.perHour);
@@ -473,6 +477,47 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
     }
   }
+  /** Whether Duet has a doorbell that has been shown to work. */
+  private belled(): boolean { return !!this.one("select 1 from links where bot = 'duet' and url <> '' and tested is not null and tested <> ''"); }
+  /** What Everything would be handed now, urgent work from other bots included. */
+  private forDuet(): boolean { return !!this.waitingFor("duet") || !!this.work.newest(this.pickers("duet")); }
+  /**
+   * An open call costs nothing and is quickest, so while Everything holds one it gets the work that way. Otherwise the
+   * doorbell rings. Either way this looks again later, and rings up to three times until the work is collected.
+   */
+  private async knock(unattended: boolean, force = false) {
+    const link = this.one("select url, key from links where bot = 'duet' and url <> ''");
+    if (!link) return;
+    if (!this.forDuet()) { this.set("bell", null); return this.wind(); }
+    let b = this.get<Bell>("bell") ?? { rings: 0, next: 0 };
+    // It had given up, but the owner just sent something.
+    if (!unattended && b.rings >= RINGS) b = { rings: 0, next: 0 };
+    // Already rung, and not yet time to ring again.
+    if (!force && b.rings && Date.now() < b.next) return;
+    const open = !force && !!this.one("select 1 from waits where channel = ? and status = 'working' and polled > ?", HUB, new Date(Date.now() - 2 * MINUTE).toISOString());
+    if (b.rings >= RINGS && !force) {
+      this.set("bell", { ...b, next: Date.now() + 360 * MINUTE });
+      await this.wind();
+      return this.notify("problems", "Duet isn't answering its doorbell", "Its work is waiting. Open Duet, or test the doorbell in Settings.", "settings");
+    }
+    // Written first, so work that arrives while this is on its way doesn't ring twice.
+    this.set("bell", open ? { rings: 0, next: Date.now() + 3 * MINUTE } : { rings: force ? 1 : b.rings + 1, next: Date.now() + 10 * MINUTE });
+    await this.wind();
+    if (open) return;
+    try { await adapter("duet")!.connect!.wake!({ url: link.url, key: link.key }); } catch (e) {
+      const why = `${e instanceof UserError ? e.message : "Duet couldn't be woken."} The work is waiting for it.`;
+      if (!unattended) throw new UserError(why);
+      if (b.rings === 0) await this.notify("problems", "I couldn't wake Duet", why, "settings");
+    }
+  }
+  /** Proves the doorbell by itself: the open call is ended first, so only the doorbell can bring Everything back. */
+  private async testBell() {
+    this.link("duet");
+    // Not "cancelled", which would tell Everything that another session took over and it should stay away.
+    this.sql("update waits set status = 'ended' where channel = ? and status = 'working'", HUB);
+    const t = await this.testChannel(HUB, true);
+    if (!t.ok) throw new UserError(t.error);
+  }
   /** What was sent to a bot and not collected yet. Open tasks don't count, because they stay open after it has seen them. */
   private waitingFor(bot: string): number { return ["job_runs", "changes", "decisions"].reduce((n, t) => n + (this.one(`select count(*) c from ${t} where bot = ? and status = 'queued'`, bot)!.c as number), 0); }
   subscribe(bot: string, a: EventAsk) { return this.ears.add(bot, a); }
@@ -486,7 +531,7 @@ export class Center extends DurableObject<Env> {
   private async ringHeld() { for (const b of BOTS) if (b.events && this.waitingFor(b.id)) await this.ears.ring(b.id, this.waitingFor(b.id), b.events.perHour); }
   /** Sets the one alarm to the earliest job that is due, or the earliest wake-up being held back. */
   private async wind() {
-    const times = [this.one("select min(next) n from jobs where next > 0")?.n as number, ...BOTS.map((b) => (b.events && this.waitingFor(b.id) ? this.ears.free(b.id, b.events.perHour) : 0))].filter(Boolean), next = times.length && Math.min(...times);
+    const times = [this.one("select min(next) n from jobs where next > 0")?.n as number, ...BOTS.map((b) => (b.events && this.waitingFor(b.id) ? this.ears.free(b.id, b.events.perHour) : 0)), this.get<Bell>("bell")?.next ?? 0].filter(Boolean), next = times.length && Math.min(...times);
     if (next) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000)); else await this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -500,6 +545,7 @@ export class Center extends DurableObject<Env> {
       else await this.start(j, "schedule").catch((e) => { if (!(e instanceof UserError)) console.error(e); });
     }
     await this.ringHeld();
+    if ((this.get<Bell>("bell")?.next ?? Infinity) <= Date.now()) await this.knock(true);
     await this.wind();
   }
   private record(j: { id: string; name: string; bot: string; model: string }, how: string, status: string, summary = "", note = ""): string {
@@ -602,7 +648,8 @@ export class Center extends DurableObject<Env> {
     return this.wrap(() => {
       const c = adapter(bot)?.connect;
       if (!c) throw new UserError(`${this.bot(bot).name} collects its own work, so there is nothing to paste.`);
-      const l = c.check(url, key);
+      const l = c.check(url, key), other = this.one("select bot from links where url = ? and bot <> ?", l.url, bot);
+      if (other) throw new UserError(`That address already starts ${this.bot(other.bot).name}. Each bot needs its own.`);
       this.sql("insert or replace into links(bot, url, key) values(?,?,?)", bot, l.url, l.key);
       return null;
     });
@@ -610,13 +657,16 @@ export class Center extends DurableObject<Env> {
   async dropLink(bot: string): Promise<Result<null>> {
     return this.wrap(() => {
       const on = this.jobs().filter((x) => x.on && x.bot === bot).length;
-      if (on) throw new UserError(`${on} ${on > 1 ? "jobs are" : "job is"} still on. Pause ${on > 1 ? "them" : "it"} first.`);
+      // Duet still gets its work without the doorbell, whenever it is listening.
+      if (on && bot !== "duet") throw new UserError(`${on} ${on > 1 ? "jobs are" : "job is"} still on. Pause ${on > 1 ? "them" : "it"} first.`);
       this.sql("delete from links where bot = ?", bot);
+      if (bot === "duet") this.set("bell", null);
       return null;
     });
   }
   async testBot(bot: string): Promise<Result<null>> {
     return this.wrap(async () => {
+      if (bot === "duet") { await this.testBell(); return null; }
       if (adapter(bot)?.connect) this.link(bot);
       this.sql("delete from job_runs where job = '' and bot = ? and status = 'queued'", bot);
       await this.start({ id: "", name: "Setup test", bot: this.bot(bot).id, model: "" as Model, on: false, origin: "", context: "", when: checkWhen({}), instructions: TEST }, "you");
@@ -996,7 +1046,7 @@ export class Center extends DurableObject<Env> {
   }
   /** The owner's own words, for one channel or for Everything to sort out. `listed` is what was on the screen, so "1-3" means something. */
   async instruct(d: Row): Promise<Result<null>> {
-    return this.wrap(() => {
+    return this.wrap(async () => {
       const note = String(d.text ?? "").trim(), s = this.snapshot(), channel = String(d.channel ?? "");
       if (!note) throw new UserError("Write what you want done.");
       if (channel && !s.agents.some((a) => a.name === channel && a.bot === "duet")) throw new UserError("That isn't one of Duet's channels.");
@@ -1009,6 +1059,7 @@ export class Center extends DurableObject<Env> {
         return i ? [{ number: n + 1, channel: i.agent, item: i.id, title: i.title, ...(i.subject && { subject: i.subject }), ...(i.draft && { text: i.draft }) }] : [];
       });
       this.sql("insert into decisions values(?,'duet',?,'',?,'instruction','','',?,?,?,'queued','')", crypto.randomUUID().slice(0, 8), channel || HUB, short(note, 80), note.slice(0, 4000), listed.length ? JSON.stringify(listed) : "", now());
+      await this.knock(false);
       return null;
     });
   }
@@ -1068,11 +1119,14 @@ export class Center extends DurableObject<Env> {
   /** Takes an answer back while it is waiting, or once a bot has had it for three hours without reporting. */
   undecide(id: string) { this.sql("delete from decisions where id = ? and (status in ('held', 'queued') or (status = 'started' and at < ?))", id, new Date(Date.now() - 180 * MINUTE).toISOString()); }
   /** A test can be asked for before the channel listens. It is handed over as soon as it does. */
-  async testChannel(name: string): Promise<Result<null>> {
-    return this.wrap(() => {
+  async testChannel(name: string, bell = false): Promise<Result<null>> {
+    return this.wrap(async () => {
       if (name !== HUB && !this.channels().some((c) => c.name === name)) throw new UserError("That channel isn't in your agents repo.");
       this.sql("delete from decisions where agent = ? and action = 'test'", name);
-      this.sql("insert into decisions values(?,'duet',?,'','Wake-up test','test',?,'','','',?,'queued','')", crypto.randomUUID().slice(0, 8), name, crypto.randomUUID().slice(0, 6), now());
+      const id = crypto.randomUUID().slice(0, 8);
+      this.sql("insert into decisions values(?,'duet',?,'','Wake-up test','test',?,'','','',?,'queued','')", id, name, crypto.randomUUID().slice(0, 6), now());
+      if (bell) this.set("bell-test", id);
+      await this.knock(false, bell);
       return null;
     });
   }
@@ -1086,7 +1140,9 @@ export class Center extends DurableObject<Env> {
     }
     if (d.action === "test") {
       if (status === "ok" && !result.includes(d.text)) [status, result] = ["failed", "It answered, but without the code it was sent."];
-      if (status === "ok" && this.one("select state from channels where name = ?", d.agent)?.state === "can't wait") [status, result] = ["failed", "It answered, but it can't stay connected, so it won't wake up by itself."];
+      const bell = this.get<string>("bell-test") === id;
+      if (status === "ok" && bell) this.sql("update links set tested = ? where bot = 'duet'", now());
+      if (status === "ok" && !bell && this.one("select state from channels where name = ?", d.agent)?.state === "can't wait") [status, result] = ["failed", "It answered, but it can't stay connected, so it won't wake up by itself."];
       if (status === "ok") this.sql("update channels set tested = ? where name = ?", now(), d.agent);
     }
     this.sql("update decisions set status = ?, result = ? where id = ?", status, short(result, 1000), id);
@@ -1118,6 +1174,8 @@ export class Center extends DurableObject<Env> {
     for (const c of list) this.sql("update changes set status = 'started', at = ? where id = ?", now(), c.id);
     const jobs = hub ? this.takeJobs("duet") : [], tasks = this.work.forAgents(this.pickers("duet").filter((a) => hub || a === channel), true);
     if (!decisions.length && !list.length && !tasks.length && !jobs.length) return "";
+    // Somebody came, so the next piece of work rings again.
+    if (!this.forDuet()) this.set("bell", null);
     return JSON.stringify({ how: hub ? HOW_HUB : HOW_HERE, ...(jobs.length && { jobs }), decisions, ...(tasks.length && { tasks: tasks.map(({ agent, ...t }) => ({ channel: agent, ...t })) }), changes: list.map((c) => ({ id: c.id, channel: c.owner, routine: c.name, routine_id: c.routine, action: c.action, detail: c.detail })) });
   }
   /** What a new wait gets straight away: work already here, or why it can't wait. "" means keep it open. */
@@ -1128,6 +1186,7 @@ export class Center extends DurableObject<Env> {
     this.heard(channel, canWait ? "listening" : "can't wait");
     const work = this.takeFor(channel);
     if (work || canWait) return work;
+    if (channel === HUB && this.one("select 1 from links where bot = 'duet' and url <> ''")) return "Nothing is waiting. Stop here and don't call this again until the line \"Control Center has work\" appears in the main chat.";
     return "Nothing is waiting, and this connection can't wait. Stop here and don't call this again. Tell the owner that this channel can't listen to Control Center yet.";
   }
   openWait(channel: string) {
@@ -1177,10 +1236,13 @@ export class Center extends DurableObject<Env> {
     this.sql("update decisions set status = 'failed', result = 'It was handed over, but never reported back.' where status = 'started' and at < ?", before(180));
     for (const c of this.sql("select name from channels where state = 'listening' and seen < ?", before(20))) {
       this.sql("update channels set state = 'stopped' where name = ?", c.name);
+      // With a doorbell it doesn't matter. The next piece of work wakes it.
+      if (c.name === HUB && this.belled()) continue;
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
     // A wake-up that got lost is sent again, a few times at most.
     await this.ringHeld();
+    await this.knock(true);
     await this.wind();
     for (const b of this.ears.expire()) await this.notify("problems", `${this.bot(b).name} stopped listening`, "New work will wait. Send it the message in Settings again.", "settings");
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
@@ -1311,8 +1373,8 @@ export class Center extends DurableObject<Env> {
       return { ...r, ...(!picks && { note: `${to} isn't set up to take work from other agents yet, so this may wait until the owner changes that.` }) };
     });
     const a = this.agents().find((x) => x.name === to);
-    // Duet has its call open already, and Muse finds it at its next check-in.
-    if (fresh && d.urgent && a?.picks && !["claude", "duet"].includes(a.bot)) await this.wake(a.bot, true);
+    // Muse finds it at its next check-in.
+    if (fresh && d.urgent && a?.picks && a.bot !== "claude") await this.wake(a.bot, true);
     return said;
   }
   claimTask(caller: string, agent: string, id: string) { return this.told(() => { this.between(); return this.work.claim(agent, id, this.sender(caller, agent)); }); }

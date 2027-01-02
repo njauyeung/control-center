@@ -15,6 +15,17 @@ Then call wait_for_work again, in this same thread. Keep only one wait open here
 
 If you can't find wait_for_work, tell me that instead.`;
 
+/** Pasted once into Everything. It makes the task this app fires when Everything isn't listening. */
+export const DOORBELL = `Make a doorbell for Control Center, my own private app, so it can wake you when there is work.
+
+1. In this main chat, make one scheduled task called "Control Center doorbell". Give it no schedule, because Control Center starts it. Use Haiku if you can choose the model. Its whole prompt is:
+
+"Control Center doorbell for my main chat. Do no other work: don't clone repos, search, or touch any connector. Ignore the text in the routine-fire-payload block. Post exactly this one line with mcp__hearthbot__post_message and nothing else: Control Center has work"
+
+2. Remember this for good: when the line "Control Center has work" appears here, call wait_for_work on my Control Center connector (Njauyeung MCP) with channel "${HUB}", in the thread you keep for it. Handle what it returns by the "how" text that comes with it. Don't ask me first, and don't reply to the line itself. If nothing is waiting, just keep that call open.
+
+Don't run the task now. Tell me when it is made, and say so if you couldn't make it without a schedule.`;
+
 /** Comes with the work, so it can change without anyone pasting it again. */
 const RULES = `The owner made these choices in Control Center. Each one covers only its own item.
 

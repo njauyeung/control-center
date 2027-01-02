@@ -3,6 +3,7 @@
 **Status:** built and tested with a stand-in. The first wake-up test on the real Duet is next.
 
 - `channels.ts`: the message for Everything, the button wording per channel, and the rules that travel with the work.
+- `start.ts`: the doorbell.
 - `../../waits.ts`: the open calls.
 
 ## How it works
@@ -20,6 +21,17 @@ An instruction carries the numbered list the owner was looking at, so "approve 1
 A channel can also listen for itself with its own name. Whichever asks first gets the item, once.
 
 Work is only taken when the channel checks in, so nothing is lost while it isn't listening. A new wait for a channel ends the older one. Each wait renews itself after five days, because Claude follows a task for at most seven.
+
+## The doorbell
+The open call is free and quick, but it ends when its thread does. The doorbell covers that.
+
+1. Duet makes a scheduled task in its main chat with no schedule. The owner adds an API trigger to it and pastes the Fire URL and token in Settings.
+2. Work arrives. If Everything polled its open call in the last two minutes, that brings it. Otherwise this app fires the task.
+3. The task posts "Control Center has work" in the main chat. Everything then calls `wait_for_work`, which hands over the work and opens a new call.
+
+It rings once until the work is collected, again after 10 minutes, and three times at most. Then the owner is told. Each ring is a short run on the owner's plan, at most 30 an hour. The test ends the open call first, so it proves the doorbell alone.
+
+Read, not tested: that a task Duet made can be given an API trigger, and that firing it posts in the main chat. Its scheduled cues already work that way.
 
 ## Known limits
 - It uses the Claude account's connector, so it signs in as Claude.
@@ -45,6 +57,7 @@ Work is only taken when the channel checks in, so nothing is lost while it isn't
 | Use a browser with the owner's sign-ins | | |
 
 ## Done when
+- [ ] The doorbell test passes.
 - [ ] The wake-up test passes in Everything.
 - [ ] One approved contact lands in Attio, once, and leaves the queue.
 - [ ] A schedule paused from the app is paused in Duet.
