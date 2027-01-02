@@ -504,9 +504,9 @@ function chat() {
   const to = talk.to, all = S.reach.filter((b) => b.can);
   for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
   const everyone = all.length > 1 && all.every((b) => to.has(b.id)), one = to.size === 1 ? [...to][0] : "", again = () => go("chat");
-  const pick = (label, on, tap, title) => el("button", { class: "chip", type: "button", "aria-pressed": String(on), disabled: !tap, title, onclick: tap || (() => {}) }, label);
-  const people = el("div", { class: "bar chips", role: "group", "aria-label": "Send to" }, all.length > 1 && pick("All bots", everyone, () => { if (everyone) to.clear(); else all.forEach((b) => to.add(b.id)); talk.agent = ""; again(); }),
-    [...S.reach].sort((a, b) => b.can - a.can).map((b) => pick(b.name, to.has(b.id) && !everyone, b.can && (() => { if (everyone) to.clear(); if (!to.delete(b.id)) to.add(b.id); talk.agent = ""; again(); }), b.can ? HOW_SOON[b.id] : "Not set up yet. Connect it in Settings.")));
+  const people = el("select", { "aria-label": "Send to", onchange: (e) => { to.clear(); for (const b of all) if (e.target.value === "all" || e.target.value === b.id) to.add(b.id); talk.agent = ""; again(); } },
+    !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to…"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
+    [...S.reach].sort((a, b) => b.can - a.can).map((b) => el("option", { value: b.id, selected: b.id === one && !everyone, disabled: !b.can }, b.can ? b.name : `${b.name} (not set up)`)));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
   const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
   const line = (m) => (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d, m), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
@@ -527,12 +527,11 @@ function chat() {
   const once = async (e) => { e.preventDefault(); if (going) return; going = true; go_.disabled = true; await send(); going = false; if (!coarse.matches) $("say")?.focus({ preventScroll: true }); go_.disabled = !to.size; };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse.matches) once(e); });
   const mine = one ? S.agents.filter((a) => a.bot === one).map((a) => a.name).sort() : [];
-  const form = el("form", { class: "say", onsubmit: once }, people,
-    mine.length > 1 && el("select", { "aria-label": "Which agent", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, `${name(one)} decides who handles it`), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, `For ${a}`))),
+  const form = el("form", { class: "say", onsubmit: once }, el("div", { class: "bar pair" }, people, mine.length > 1 && el("select", { "aria-label": "Which agent", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, `${name(one)} decides who handles it`), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, `For ${a}`)))), one && !everyone && el("p", { class: "m s" }, HOW_SOON[one]),
     el("div", { class: "line2" }, box, go_));
-  const list = el("div", { class: "chat", role: "log", "aria-label": "Messages" }, shown.length ? shown.map(row) : el("p", { class: "m" }, S.chat.length ? "Nothing with them yet." : all.length ? "Pick one bot, several or all of them, and write. Each one answers here." : "No bot is set up yet. Connect one in Settings."));
+  const list = el("div", { class: "chat", role: "log", "aria-label": "Messages" }, shown.length ? shown.map(row) : el("p", { class: "m" }, S.chat.length ? "Nothing with them yet." : all.length ? "Pick one bot or all of them, and write. Each one answers here." : "No bot is set up yet. Connect one in Settings."));
   if (S.chat.some((m) => !m.seen) && !document.hidden) { S.chat.forEach((m) => (m.seen = true)); api("chat-read", {}).catch(() => {}); }
-  return [head("Chat", "Write to one bot, several or all. Each sees only its own side.", refresh()), list, form];
+  return [head("Chat", "Write to one bot or all of them. Each sees only its own side.", refresh()), list, form];
 }
 const badge = () => ($nav.querySelector("[data-v=chat] em").hidden = !S.chat.some((m) => !m.seen));
 const V = {
