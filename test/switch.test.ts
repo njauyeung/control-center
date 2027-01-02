@@ -128,6 +128,21 @@ test("an answer given before the switch goes to the bot that has the agent now",
   assert.equal((await work("grok-bot")).decisions[0].title, "An idea");
 });
 
+test("a new task runs once without joining Schedules, or repeats and is on", async () => {
+  assert.match(await err("task-add", { bot: "grok-bot", instructions: " " }), /Say what/);
+  assert.match(await err("task-add", { bot: "chatgpt", instructions: "Look" }), /ChatGPT/);
+  const a = await ok("task-add", { bot: "grok-bot", instructions: "Find ten fintechs\nwith links" }), b = await ok("task-add", { bot: "grok-bot", instructions: "Find ten fintechs" });
+  let s = await state();
+  assert.deepEqual([a.id, b.id].map((id) => { const j = s.jobs.find((x: any) => x.id === id); return [j.name, j.on, j.origin]; }), [["Find ten fintechs", false, "once"], ["Find ten fintechs 2", false, "once"]]);
+  await ok("job-remove", { id: b.id });
+  const got = (await work("grok-bot")).jobs; assert.deepEqual(got.map((j: any) => j.instructions), ["Find ten fintechs\nwith links"]);
+  await use(grok, "log_run", { agent: got[0].id, status: "ok", summary: "Found ten" });
+  const c = await ok("task-add", { bot: "grok-bot", name: "Weekly fintechs", instructions: "Find ten", when: daily });
+  s = await state(); assert.equal(s.jobs.find((j: any) => j.id === c.id).on, true);
+  assert.match(await err("task-add", { bot: "grok-bot", name: "Weekly fintechs", instructions: "Again", when: daily }), /already a job/);
+  await ok("job-remove", { id: c.id });
+});
+
 test("one agent's answers can be sent without the rest", async () => {
   await use(grok, "add_to_queue", { agent: "ideas", items: [{ title: "First", action: "Use it", ref: "s1" }] });
   await use(grok, "add_to_queue", { agent: "posts", items: [{ title: "Second", action: "Use it", ref: "s2" }] });

@@ -8,7 +8,7 @@ A recurring task at 7:38 AM and 6:38 PM Toronto calls `get_work`, does what is d
 ## What we know
 - It connects with its own key from Settings, given only through its secure prompt.
 - It makes, changes and cancels recurring tasks when asked in its chat.
-- No outside way to start it has turned up.
+- No outside way to start it has turned up. Instead, a small script on its side polls `/api/muse/ping`, described under "The doorbell" in [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
 
 ## Find out
 - Can it read a private GitHub repo? Without that it can't run the agents.

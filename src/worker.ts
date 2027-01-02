@@ -47,6 +47,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "switch-step": return out(await c.moveStep(s("id"), s("what")));
     case "logins": return out(await c.askLogins(s("bot")));
     case "job-save": return out(await c.saveJob(d));
+    case "task-add": return out(await c.addTask(d));
     case "job-move": return out(await c.moveRoutine(s("id")));
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
     case "job-run": return out(await c.runJob(s("id"), s("note")));
@@ -127,6 +128,8 @@ const app = {
     const { pathname } = new URL(request.url);
     if (pathname === "/authorize") return authorize(request, env);
     if (pathname === "/onedrive/callback") return driveBack(request, env);
+    // Open to anyone, because what polls it can't keep a secret. It must stay two numbers.
+    if (pathname === "/api/muse/ping" && request.method === "GET") return json(await center(env).ping("muse"));
     if (pathname.startsWith("/api/")) return api(request, env, pathname.slice(5));
     const asset = await env.ASSETS.fetch(request), res = new Response(asset.body, asset);
     res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");

@@ -11,6 +11,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
 - `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
 - `chat.ts` keeps what the owner and the bots write to each other.
+- `ping.ts` is the doorbell for bots that can't be woken.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -55,6 +56,15 @@ Queues move from the repo into this app one at a time, under Settings, Queues. U
 The owner writes once, to one bot, several or all. Each bot gets its own copy as a decision called `message`, so it travels the way answers do and no bot needs a new prompt. It answers with `reply`, or with `log_run` if it hasn't got that tool yet. With each message a bot gets the last few things it and the owner said, and never what another bot said. A message is the owner's request, but it approves nothing it doesn't name.
 
 Claude starts a run for each message, Duet and Grok Bot are woken, and Muse and ChatGPT collect theirs.
+
+## The doorbell
+
+Muse can't be woken, so something on its side polls `GET /api/muse/ping` every minute and starts a run only when there is work. It needs no sign-in and answers `{"pending": 3, "version": 142}`, and must never say more than that.
+
+- `pending` is how many things `get_work` would hand over now. `version` goes up with every change to that set, collecting included, and never comes down.
+- So start a run when `version` has changed **and** `pending` is above 0. On `version` alone, every run would cause a second, empty one.
+- Database triggers move it, in the same write as the change. A new kind of work that `get_work` hands over needs its table added in `ping.ts`.
+- An answer counts once the owner sends it. While it is held in Pending, `get_work` wouldn't hand it over either.
 
 ## Rules and fixes
 
