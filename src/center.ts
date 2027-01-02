@@ -508,7 +508,8 @@ export class Center extends DurableObject<Env> {
   /** Proves the doorbell by itself: the open call is ended first, so only the doorbell can bring Everything back. */
   private async testBell() {
     this.link("duet");
-    this.sql("update waits set status = 'cancelled' where channel = ? and status = 'working'", HUB);
+    // Not "cancelled", which would tell Everything that another session took over and it should stay away.
+    this.sql("update waits set status = 'ended' where channel = ? and status = 'working'", HUB);
     const t = await this.testChannel(HUB, true);
     if (!t.ok) throw new UserError(t.error);
   }

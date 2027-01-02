@@ -351,6 +351,7 @@ test("Duet's doorbell rings only when Everything isn't listening, and once until
   const held = await open();
   assert.equal((await app.call("runner-test", { bot: "duet" })).status, 200);
   assert.deepEqual([rings(), ((await tasks.get(held)) as any).status, (await listed()).tested], [1, "cancelled", ""]);
+  assert.match(((await tasks.get(held)) as any).statusMessage, /No other session holds it.*call wait_for_work again/);
   const [t] = (await collect()).decisions;
   await tool("log_run", { agent: t.id, status: "ok", summary: t.text });
   assert.ok((await listed()).tested);
