@@ -637,7 +637,8 @@ const V = {
         el("li", {}, "Choose OAuth and leave any client ID or secret empty. Accept the warning, then press Create as a plugin and install it."),
         el("li", {}, "Sign in with your Control Center password. The page will name chatgpt.com."),
         step("Send this in a new chat. It shows whether your plan lets ChatGPT report back, or only read.", T.chatgpt.hello),
-        step("Press Test it below, then send this. Send it again whenever you want ChatGPT to collect its work.", T.chatgpt.work), prove(b)),
+        step("Press Test it below, then send this. Send it again whenever you want ChatGPT to collect its work.", T.chatgpt.work), prove(b),
+        step("For your files, connect OneDrive further down this page, refresh the plugin in ChatGPT, then send this.", T.chatgpt.onedrive)),
         el("p", { class: "m s" }, "ChatGPT may ask you to confirm each time it saves something. After this app gets new tools, open the plugin’s settings in ChatGPT and refresh it.")],
       muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };
@@ -686,6 +687,16 @@ const V = {
           if (S.archiveKey && !confirm("Make a new key? The old one stops working.")) return;
           const { key } = await api("key", { id: "archive" }); await navigator.clipboard.writeText(key); await load();
         }, "Copied. Paste it on GitHub as CONTROL_CENTER_KEY") }, S.archiveKey ? "New key" : "Copy key"))),
+      box("onedrive", "OneDrive", `For bots with no OneDrive link of their own. Now: ${S.onedrive.bots.join(", ")}.`,
+        line("Status", el("span", {}, dot(S.onedrive.on ? "green" : S.onedrive.lost ? "red" : ""), S.onedrive.on ? `Connected${S.onedrive.who && ` as ${S.onedrive.who}`}` : S.onedrive.lost || "Not connected"), S.onedrive.on && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm("Disconnect OneDrive? Other apps that use the same Entra app keep working.")) { await api("onedrive-drop", {}); await load(); } }) }, "Disconnect")),
+        line("Can do", "Find, read, add, change, move and rename anything in your OneDrive. It can’t delete, or open files that hold keys"),
+        fold("onedrive-setup", line(S.onedrive.on ? "Connect again" : "Connect"), el("form", { class: "in", onsubmit: (e) => { const f = e.currentTarget; act(async () => { const { url } = await api("onedrive", { id: val(f, "id"), secret: val(f, "secret") }); location.href = url; })(e); } },
+          el("ol", { class: "steps" },
+            el("li", {}, "In Entra, open App registrations and the app you already use for OneDrive. Under Authentication, add this redirect address on the Web platform.", el("pre", { style: "margin:8px 0" }, `${location.origin}/onedrive/callback`), el("div", { class: "bar", style: "margin:8px 0" }, copy(`${location.origin}/onedrive/callback`, "Copy address"), link("https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade", "Open Entra"))),
+            el("li", {}, "Under API permissions, check that Microsoft Graph has the delegated permissions Files.ReadWrite and offline_access."),
+            el("li", {}, "Under Certificates & secrets, make a new client secret for Control Center and copy its Value. Leave the other secrets alone."),
+            el("li", {}, "Paste both here, then sign in with the Microsoft account that owns your files.")),
+          field("Application (client) ID", { name: "id", value: S.onedrive.id, required: true, autocomplete: "off", autocapitalize: "off" }), field("Client secret, the Value", { name: "secret", type: "password", autocomplete: "off", placeholder: S.onedrive.id ? "Saved. Paste a new one to replace it." : "" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Connect OneDrive"))))),
       S.prefsRepo && box("prefs", "Preferences", "What every bot follows. New ones wait for you in the queue.",
         S.prefs.rules.length ? S.prefs.rules.map((x) => fold("rule-" + x.name, line(x.title), el("div", { class: "in" }, md(x.text)))) : line("Nothing permanent yet"),
         lazy("pref-log", line("Everything logged", n(S.prefs.entries.length, "entry").replace("entrys", "entries")), () => el("div", {}, S.prefs.entries.map(prefRow)))),

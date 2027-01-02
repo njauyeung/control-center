@@ -1,7 +1,7 @@
 /** The front door: sign-in, the page, its API, and the connector bots use. */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ARCHIVE, Center, type Env, type Result } from "./center.ts";
-import { botFrom, KEY_PREFIX } from "./bots/index.ts";
+import { botFrom, KEY_PREFIX, toolsFor } from "./bots/index.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -63,6 +63,8 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "change": return out(await c.changeRoutine(s("id"), s("action"), s("detail")));
     case "change-cancel": await c.cancelChange(s("id")); return json({ ok: true });
     case "restore": return out(await c.restore(d));
+    case "onedrive": return out(await c.driveBegin(s("id"), s("secret"), `${url.origin}/onedrive/callback`));
+    case "onedrive-drop": await c.driveDrop(); return json({ ok: true });
     case "key": return out(await c.makeKey(s("id")));
     case "key-drop": await c.dropKey(s("id")); return json({ ok: true });
     case "bot-add": return out(await c.addBot(s("name"), s("home")));
@@ -89,7 +91,7 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
   };
   const show = async (req: Awaited<ReturnType<OAuthHelpers["parseAuthRequest"]>>, error = "") => {
     const d = await oauth.describeConsent(req), c = await oauth.beginConsent(req);
-    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, receive the answers, messages and work you send it, report its runs and schedules, save reports for you, and suggest jobs. It could not turn a job on or start one.</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
+    return page(`<h1>Let ${esc(d.clientName)} use your Control Center?</h1><p>It could read your agents and queue, receive the answers, messages and work you send it, report its runs and schedules, save reports for you, and suggest jobs. It could not turn a job on or start one.${toolsFor(botFrom(d.redirectHost)).some((t) => t.startsWith("onedrive_")) ? " If OneDrive is connected, it could also read, add, change and move your files there." : ""}</p><p>Access goes to <strong>${esc(d.redirectHost)}</strong>.${d.redirectIsLoopback ? " That is an app on your computer. Continue only if you just started this." : ""} Continue only if you were adding this connector.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(c.handle)}"><label>Control Center password<input type="password" name="password" autocomplete="current-password" autofocus></label>${error && `<p class="e" role="alert">${esc(error)}</p>`}<button name="go" value="yes">Allow</button><button name="go" value="no">Cancel</button></form>`, c.headers, error ? 400 : 200);
   };
   try {
@@ -109,10 +111,18 @@ async function authorize(request: Request, env: AppEnv): Promise<Response> {
   }
 }
 
+/** Where Microsoft returns you. The session cookie doesn't come along from another site, so the one-time state stands in for it. */
+async function driveBack(request: Request, env: AppEnv): Promise<Response> {
+  const q = new URL(request.url).searchParams, r = await center(env).driveFinish(q.get("state") ?? "", q.get("code") ?? "", q.get("error_description") ?? q.get("error") ?? "");
+  const headers = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" };
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OneDrive</title><style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:400px;margin:12vh auto;padding:0 20px}h1{font-size:22px}a{color:inherit}</style><h1>${r.ok ? "OneDrive is connected" : "OneDrive isn't connected"}</h1><p>${r.ok ? "Next, refresh the Control Center plugin in ChatGPT so it sees the new tools." : esc(r.error)}</p><p><a href="/#settings">Back to Control Center</a></p></html>`, { status: r.ok ? 200 : 400, headers });
+}
+
 const app = {
   async fetch(request: Request, env: AppEnv): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/authorize") return authorize(request, env);
+    if (pathname === "/onedrive/callback") return driveBack(request, env);
     if (pathname.startsWith("/api/")) return api(request, env, pathname.slice(5));
     const asset = await env.ASSETS.fetch(request), res = new Response(asset.body, asset);
     res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");

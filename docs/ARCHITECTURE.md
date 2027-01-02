@@ -14,6 +14,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
+- `onedrive.ts` reaches the owner's OneDrive, and is the only file that knows Microsoft. `office.ts` reads the words out of Word, Excel and PowerPoint files.
 - `mcp.ts` is the one connector. Who is calling decides which tools it shows.
 - `scan.ts` is pure: files in, agents and findings out.
 - `public/flow.js` works out where the workflow map's boxes and lines go. It is pure.
@@ -58,6 +59,14 @@ Claude starts a run for each message, Duet and Grok Bot are woken, and Muse and 
 ## Rules and fixes
 
 Bots use `suggest` without being asked, but only while the owner is talking with them. A `rule` must help more than one agent or kind of work, and ends up in the preferences repo. An `agent_fix` is for exactly one agent, and carries the exact edits, shown as a before and after. The app checks them against the agents repo first, and only allows that agent's own folder. The app refuses a rule that names only one agent. Neither does anything until the owner approves it, and turning one down needs no bot.
+
+## OneDrive
+
+Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and only if their folder lists them. The owner signs in to Microsoft once, and the app keeps that access and renews it daily. No bot ever gets a Microsoft token.
+
+- It reaches the whole OneDrive, but there is no delete. Bots move things to `_to_delete`.
+- A new file never replaces one that is there. A change needs the version the bot read, so two bots can't overwrite each other.
+- Files that usually hold keys, such as `.env`, can't be read, written or moved.
 
 ## Add a bot
 

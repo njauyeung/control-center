@@ -9,7 +9,7 @@ import { convertV4MiniflareOptions, Miniflare, Response as MfResponse } from "mi
 export const PASSWORD = "correct horse battery";
 export type Sent = { url: string; headers: Record<string, string>; body: string };
 
-export async function start(tarball: Buffer | ((url: string) => Buffer | null), password = PASSWORD, port = 0) {
+export async function start(tarball: Buffer | ((url: string) => Buffer | null), password = PASSWORD, port = 0, other?: (r: any, body: string) => Promise<any> | any) {
   const out = mkdtempSync(join(tmpdir(), "cc-"));
   execFileSync("npx", ["wrangler", "deploy", "--dry-run", "--outdir", out], { stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
   const sent: Sent[] = [];
@@ -20,7 +20,9 @@ export async function start(tarball: Buffer | ((url: string) => Buffer | null), 
     durableObjects: { CENTER: { className: "Center", useSQLite: true } },
     assets: { directory: "public", binding: "ASSETS", routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true } },
     outboundService: async (r: any) => {
-      sent.push({ url: r.url, headers: Object.fromEntries(r.headers), body: await r.text() });
+      const body = await r.text(), own = await other?.(r, body);
+      sent.push({ url: r.url, headers: Object.fromEntries(r.headers), body });
+      if (own) return own;
       if (r.url.includes("api.github.com")) {
         if (r.headers.get("authorization") !== "Bearer good") return new MfResponse("", { status: 401 });
         const repo = typeof tarball === "function" ? tarball(r.url) : tarball;

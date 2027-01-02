@@ -10,7 +10,7 @@
 - OpenAI's help page gives tools that change something only to Business, Enterprise and Edu plans, and reading to Pro. Its developer guide names no plans and says both work. A tool counts as reading only when it has `readOnlyHint`, which ours set.
 - It asks before each tool that changes something. A choice to allow one is remembered for that conversation only.
 - New tools don't appear until the owner refreshes the plugin.
-- Its SharePoint app reads OneDrive for work or school. OpenAI says personal OneDrive isn't supported.
+- Its SharePoint app reads OneDrive for work or school. OpenAI says personal OneDrive isn't supported, so it uses this app's `onedrive_` tools.
 
 ## Find out
 - Does the owner's plan let it use `log_run` and `get_work`?
@@ -20,4 +20,5 @@
 ## Done when
 - [ ] It connects and `list_agents` answers.
 - [ ] `log_run` works.
+- [ ] `onedrive_list` answers, and `onedrive_write` saves a file.
 - [ ] It collects one test and reports back.

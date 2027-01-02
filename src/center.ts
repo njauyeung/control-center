@@ -9,6 +9,7 @@ import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
 import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
+import { type Ask, OneDrive } from "./onedrive.ts";
 import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
@@ -45,6 +46,7 @@ export const ARCHIVE = "archive";
 export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
   private chat!: Chat;
+  private drive = new OneDrive({ get: (k) => this.get(k), set: (k, v) => this.set(k, v) }, (why) => this.notify("problems", "OneDrive disconnected", why, "settings"));
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
@@ -309,6 +311,7 @@ export class Center extends DurableObject<Env> {
       jobRuns: this.sql("select * from job_runs order by at desc limit 80"),
       changes: this.sql("select * from changes order by at desc limit 60"),
       routines: this.outside(jobs).map(({ prompt, ...r }) => ({ ...r, channel: this.channelOf(r, s), movable: this.movable({ prompt, ...r }) && !jobs.some((x) => x.origin === r.id), moved: jobs.some((x) => x.origin === r.id) })), noted: this.noted(s), routinesSeen: this.get<string>("routines-seen"),
+      onedrive: { ...this.drive.status(), bots: BOTS.filter((b) => b.tools.some((t) => t.startsWith("onedrive_"))).map((b) => b.name) },
       steps: this.steps(jobs), chat: this.chat.list(), reach: this.reach(),
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
       tasks: this.tasks(), decided: [...this.work.closed("you"), ...(q?.decided ?? [])], done: [...this.work.closed("bots"), ...(q?.done ?? [])],
@@ -838,6 +841,7 @@ export class Center extends DurableObject<Env> {
 
   /** Runs every half hour. A run that starts and then goes quiet is the one failure nothing else would mention. */
   async tick() {
+    await this.drive.keep();
     const before = (min: number) => new Date(Date.now() - min * MINUTE).toISOString();
     for (const r of this.sql("select * from job_runs where status = 'started' and at < iif(job = '', ?, ?)", before(30), before(180))) {
       this.sql("update job_runs set status = 'silent', summary = 'It started but never reported back.' where id = ?", r.id);
@@ -1044,6 +1048,18 @@ export class Center extends DurableObject<Env> {
   dropKey(bot: string) { this.sql("delete from keys where bot = ?", bot); }
   /** Which bot a key belongs to, or "" when it isn't valid. */
   async keyOwner(key: string): Promise<string> { return this.one("select bot from keys where hash = ?", await hex(key))?.bot ?? ""; }
+
+  // OneDrive ---------------------------------------------------------------------
+
+  async driveBegin(id: string, secret: string, back: string) { return this.wrap(() => this.drive.begin(id, secret, back)); }
+  async driveFinish(state: string, code: string, error: string) { return this.wrap(() => this.drive.finish(state, code, error)); }
+  driveDrop() { this.drive.drop(); }
+  /** Only bots whose folder lists the tool may ask, whatever the connector showed them. */
+  async driveAsk(bot: string, a: Ask): Promise<string> {
+    if (!adapter(bot)?.tools.includes(`onedrive_${a.do}`)) return "OneDrive isn't open to this bot.";
+    const r = await this.wrap(() => this.drive.ask(a));
+    return r.ok ? JSON.stringify(r.value) : r.error;
+  }
 
   // Notifications ----------------------------------------------------------------
 
