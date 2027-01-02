@@ -95,7 +95,15 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 - `pieces()` lists every piece of work once, in one of four places: needs approval, pending, bot to bot, finished. The bot cards, the bot sidebar and the pipeline all read it, so a new kind of work is added there and shows in all three.
 - The percentage on a card is what the bot finished in 7 days, out of that plus everything still open.
 - Edits on the Schedules page are `drafts` in the browser. Nothing is sent before Save.
-- **Add task** calls `task-add`. With days it makes a schedule that is on. Without, it makes a job with origin `once`, which runs now, stays out of Schedules, and is removed 30 days after its last run.
+- **Add task** calls `task-add`, and needs a name. With days it makes a schedule that is on. Without, it makes a job with origin `once`, which runs now, stays out of Schedules, and is removed 30 days after its last run.
+
+- **Breaks** is the pipeline's red column. It reads `trouble`, and only shows when something is broken.
+- A schedule's sheet shows that agent's workflow map, its latest runs, and what changed in its folder (`/api/history`, read from GitHub when the sheet opens). The Workflows tab shows every map.
+- [ICONS.md](ICONS.md) lists every icon and where it is used.
+
+## One bot asking another
+
+`ask_bot` puts a whole task in the owner's queue under `handoffs`, with the bot that should do it. He can change the words. His yes, once sent, calls `addTask`, so it runs like a task he added himself. `leave_task` is different: it is the next step of an agent's usual work and needs no yes.
 
 ## Add a bot
 

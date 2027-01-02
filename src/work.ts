@@ -12,6 +12,8 @@ type Sql = (q: string, ...a: unknown[]) => Row[];
 export type Lane = "you" | "bots";
 /** Proposals have their own folders, because they belong to no single agent's run. */
 export const PREFS = "preferences", FIXES = "agent-fixes";
+/** Tasks one bot wants another to do. Each waits for the owner, and his yes starts it on that bot. */
+export const HANDOFFS = "handoffs";
 /** What the switch for the bot-to-bot queue is called, next to the agents' names. */
 export const BOT_LANE = "bot-to-bot";
 export const OUTCOME: Record<string, string> = { approve: "approved", skip: "rejected", manual: "done by hand" };
@@ -181,6 +183,15 @@ export class Work {
     const suggestion = { kind: fix ? "agent_fix" : "rule", applies_to: about, why, said, ...(fix ? { agent: named[0], changes: check(named[0]) } : { topic: slug(str(v.topic, 80)) }) };
     this.put("you", agent, id, ref, scrub({ schema: 1, agent, sent_by: sentBy, title, action: fix ? `Change how ${named[0]} works` : "Make this a rule for every bot", draft: proposal, source: { system: "control-center", ref }, details: { suggestion } }), today(), expiry(agent, v.expires, limits));
     return { kind: suggestion.kind, id, already: false };
+  }
+
+  handoff(sentBy: string, v: Row, limits: Limits): { id: string; already: boolean } {
+    const title = str(v.title, 70), what = str(v.instructions, 12_000), bot = str(v.bot, 40), ref = `handoff:${bot}:${slug(title)}`, old = this.had("you", HANDOFFS, ref);
+    if (!title || !what) throw new Refused("Give a title and the whole instructions. Nothing was added.");
+    if (old && old.status !== "closed") return { id: old.id, already: true };
+    const id = this.newId("you", HANDOFFS, title);
+    this.put("you", HANDOFFS, id, old ? `${ref}:${id}` : ref, scrub({ schema: 1, agent: HANDOFFS, sent_by: sentBy, title, action: `Start it on ${str(v.bot_name, 60) || bot}`, draft: what, source: { system: "control-center", ref }, details: { suggestion: { kind: "handoff", bot, applies_to: [bot], why: str(v.why, 500), said: "" } } }), today(), expiry(HANDOFFS, v.expires, limits));
+    return { id, already: false };
   }
 
   /** How a bot will do an agent's work, written while it gets ready to take that agent over. Urgent, because the switch waits for it. */

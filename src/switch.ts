@@ -34,6 +34,8 @@ const DAY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], DAY_RE = "(sun|mo
 /** "Tuesday to Saturday 7:24 AM" as days and times, or null when it says something else, such as "hourly". */
 export function fromWords(text: string): When | null {
   const t = text.toLowerCase(), times = [...t.matchAll(/\b(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\b/g)].map((m) => `${String((+m[1] % 12) + (m[3] === "p" ? 12 : 0)).padStart(2, "0")}:${m[2] ?? "00"}`);
+  const date = t.match(/\bmonthly\b[^;]*?\b(\d{1,2})(?:st|nd|rd|th)\b/);
+  if (date && times.length) try { return checkWhen({ days: [], monthday: +date[1], time: times[0], tz: /new york/.test(t) ? "America/New_York" : "America/Toronto" }); } catch { return null; }
   if (!times.length || /\b(month|hourly|every \d)/.test(t)) return null;
   const span = t.match(new RegExp(`\\b${DAY_RE}\\s*(?:-|–|to|through)\\s*${DAY_RE}`)), one = [...t.matchAll(new RegExp(`\\b${DAY_RE}\\b`, "g"))].map((m) => DAY.indexOf(m[1]));
   const a = span ? DAY.indexOf(span[1]) : 0, b = span ? DAY.indexOf(span[2]) : 0;

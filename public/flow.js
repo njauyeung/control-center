@@ -17,7 +17,7 @@ export function trees(jobs) {
 /** More sources than this go in two columns, set half a box apart so each line runs between two boxes. */
 export const TALL = 9;
 
-export function place(jobs, { w = 192, h = 56, x: gx = 40, y: gy = 10, below = 40 } = {}) {
+export function place(jobs, { w = 192, h = 56, x: gx = 40, y: gy = 10, below = 40, all = jobs } = {}) {
   const at = new Map(jobs.map((j) => [j.name, j])), nodes = [], edges = [], deep = new Map(), step = h + gy;
   const depth = (n, seen = new Set()) => {
     if (deep.has(n)) return deep.get(n);
@@ -28,7 +28,7 @@ export function place(jobs, { w = 192, h = 56, x: gx = 40, y: gy = 10, below = 4
   };
   const blocks = jobs.map((j) => {
     const ins = [{ kind: "start", title: j.start.title }, ...j.after.map((a) => ({ kind: "from", title: a })), ...j.reads.map((r) => ({ kind: "read", title: r.name, sub: r.use })), ...(j.files ?? []).map((f) => ({ kind: "file", title: f.name, path: f.path, sub: f.use, lost: f.lost }))];
-    const free = j.writes.filter((o) => !o.asks), held = j.writes.filter((o) => o.asks), next = jobs.filter((k) => k !== j && k.after.includes(j.name));
+    const free = j.writes.filter((o) => !o.asks), held = j.writes.filter((o) => o.asks), next = all.filter((k) => k !== j && k.after.includes(j.name));
     // Passed-on work waits for you only when everything else this job makes does too.
     const wait = held.length > 0 && !free.length, to = next.map((k) => ({ kind: "to", title: k.name, asks: wait }));
     const outs = [...free.map((o) => ({ kind: "write", title: o.name, sub: o.use })), ...to.filter((o) => !o.asks), ...held.map((o) => ({ kind: "write", title: o.name, sub: o.use, asks: true })), ...to.filter((o) => o.asks)];

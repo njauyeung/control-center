@@ -49,6 +49,7 @@ before(async () => {
 after(async () => { for (const c of [claude, muse, grok]) await c?.close(); await app?.mf.dispose(); });
 
 test("reads schedules and logins as people write them", () => {
+  assert.deepEqual([fromWords("monthly on the 1st, 7:47 PM America/Toronto")!.monthday, fromWords("monthly on the 1st, 7:47 PM")!.time], [1, "19:47"]);
   const say = (t: string) => { const w = fromWords(t); return w && describe(w); };
   assert.deepEqual(["daily 9:41 AM New York", "Tuesday to Saturday 7:24 AM", "Monday, Wednesday and Friday around 8:00 AM America/Toronto", "Mon/Wed/Fri 8:00 AM EST", "Sundays 12:36 PM Toronto", "daily 9:00 AM, 1:00 PM and 5:00 PM", "hourly check-in", "daily, time set later"].map(say),
     ["Daily 9:41 AM New York", "Tue-Sat 7:24 AM Toronto", "Mon, Wed, Fri 8:00 AM Toronto", "Mon, Wed, Fri 8:00 AM Toronto", "Sun 12:36 PM Toronto", "Daily 9:00 AM, 1:00 PM, 5:00 PM Toronto", null, null]);
@@ -129,9 +130,10 @@ test("an answer given before the switch goes to the bot that has the agent now",
 });
 
 test("a new task runs once without joining Schedules, or repeats and is on", async () => {
-  assert.match(await err("task-add", { bot: "grok-bot", instructions: " " }), /Say what/);
-  assert.match(await err("task-add", { bot: "chatgpt", instructions: "Look" }), /ChatGPT/);
-  const a = await ok("task-add", { bot: "grok-bot", instructions: "Find ten fintechs\nwith links" }), b = await ok("task-add", { bot: "grok-bot", instructions: "Find ten fintechs" });
+  assert.match(await err("task-add", { bot: "grok-bot", name: "X", instructions: " " }), /Say what/);
+  assert.match(await err("task-add", { bot: "grok-bot", instructions: "Look" }), /name/);
+  assert.match(await err("task-add", { bot: "chatgpt", name: "Look", instructions: "Look" }), /ChatGPT/);
+  const a = await ok("task-add", { bot: "grok-bot", name: "Find ten fintechs", instructions: "Find ten fintechs\nwith links" }), b = await ok("task-add", { bot: "grok-bot", name: "Find ten fintechs", instructions: "Find ten fintechs" });
   let s = await state();
   assert.deepEqual([a.id, b.id].map((id) => { const j = s.jobs.find((x: any) => x.id === id); return [j.name, j.on, j.origin]; }), [["Find ten fintechs", false, "once"], ["Find ten fintechs 2", false, "once"]]);
   await ok("job-remove", { id: b.id });
@@ -148,16 +150,40 @@ test("a bot added by hand gets everything the known ones do", async () => {
   await ok("bot-add", { name: "Scout", home: "" });
   const scout = await join_((await ok("key", { id: "scout" })).key), of = async () => (await state()).bots.find((b: any) => b.id === "scout");
   assert.deepEqual([(await of()).runs, (await of()).soon, typeof (await state()).logins.scout.apps], [true, "At its next check-in", "object"]);
-  assert.match(await err("task-add", { bot: "scout", instructions: "Look" }), /Scout/);
+  assert.match(await err("task-add", { bot: "scout", name: "Look", instructions: "Look" }), /Scout/);
   await ok("runner-test", { bot: "scout" });
   await use(scout, "log_run", { agent: (await use(scout, "get_work", { bot: "scout" })).jobs[0].id, status: "ok", summary: "x" });
-  await ok("task-add", { bot: "scout", instructions: "Look around" });
+  await ok("task-add", { bot: "scout", name: "Look around", instructions: "Look around" });
   const { id } = await ok("task-add", { bot: "scout", name: "Scout daily", instructions: "Look", when: daily });
   assert.deepEqual((await use(scout, "get_work", { bot: "scout" })).jobs.map((j: any) => j.instructions), ["Look around"]);
   assert.equal((await state()).jobs.find((j: any) => j.id === id).on, true);
   await ok("say", { text: "Hello", to: ["scout"] });
   assert.equal((await use(scout, "get_work", { bot: "scout" })).decisions.length, 1);
   await ok("job-remove", { id });
+});
+
+test("a bot asks another for something, and only the owner's yes starts it", async () => {
+  const ask = (title: string) => use(claude, "ask_bot", { bot: "grok-bot", title, instructions: "Draw it", why: "Needed" }), held = async () => (await state()).queue.filter((i: any) => i.agent === "handoffs").map((i: any) => [i.title, i.bot, i.sentBy, i.can]);
+  const a = await ask("New icons"), b = await ask("Old icons");
+  assert.equal((await ask("New icons")).already, true);
+  assert.match(String(await use(claude, "ask_bot", { bot: "nobody", title: "x", instructions: "y" })), /no bot/);
+  assert.match(String(await use(claude, "add_to_queue", { agent: "handoffs", items: [{ title: "x", action: "y" }] })), /ask_bot/);
+  assert.deepEqual(await held(), [["New icons", "grok-bot", "claude", true], ["Old icons", "grok-bot", "claude", true]]);
+  assert.deepEqual((await work("grok-bot")).jobs, []);
+  assert.match(await err("decide", { agent: "handoffs", id: a.id, action: "revise", note: "Change" }), /yourself/);
+  await ok("decide", { agent: "handoffs", id: a.id, action: "approve", text: "Draw it in blue" });
+  await ok("decide", { agent: "handoffs", id: b.id, action: "skip" });
+  assert.deepEqual((await work("grok-bot")).jobs, []);
+  assert.deepEqual(await ok("send-held", {}), { sent: 2 });
+  const w = await work("grok-bot");
+  assert.deepEqual([w.jobs.map((j: any) => [j.job, j.instructions]), w.decisions?.length ?? 0, await held()], [[["New icons", "Draw it in blue"]], 0, []]);
+});
+
+test("a Claude task that was renamed and moved to another bot is not shown again once it is off", async () => {
+  const save = (enabled: boolean) => use(claude, "save_routines", { routines: [{ id: "trig_old", name: "Ideas_Scan", bot: "claude", enabled }, { id: "trig_mine", name: "Something else", bot: "claude", enabled: false }] });
+  const names = async () => (await state()).routines.filter((r: any) => r.bot === "claude").map((r: any) => r.name);
+  await save(true); assert.deepEqual(await names(), ["Ideas_Scan", "Something else"]);
+  await save(false); assert.deepEqual(await names(), ["Something else"]);
 });
 
 test("one agent's answers can be sent without the rest", async () => {

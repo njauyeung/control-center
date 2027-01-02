@@ -13,7 +13,7 @@ const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof 
 const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 /** For the queues kept in this app. Every bot gets these. */
-export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task"] as const;
+export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task", "ask_bot"] as const;
 /** For bots that can't reach the owner's OneDrive themselves. */
 export const ONEDRIVE = ["onedrive_list", "onedrive_search", "onedrive_read", "onedrive_write", "onedrive_make_folder", "onedrive_move"] as const;
 export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "list_agents" | "get_agent" | "get_health";
@@ -104,6 +104,16 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       urgent: z.boolean().default(false).describe("Wake that bot now. Costs it a run, so only when it can't wait for its next one"), details: z.record(z.string(), z.unknown()).optional().describe("Extra fields the other agent needs, such as a handle or an exact time"), only_once: z.boolean().default(false).describe("True when doing it twice would cause harm"),
     }),
   }, async (a) => text(await center.leaveTask(bot, a))),
+
+  ask_bot: ({ server, center, bot }) => server.registerTool("ask_bot", {
+    title: "Ask another bot to do something", annotations: write,
+    description: "Hand a one-off task to another bot, such as ChatGPT for images. It waits in the owner's queue, where he can change the words, and starts on that bot only once he approves it. For the next step of an agent's usual work, use leave_task instead. No email addresses, phone numbers, pay or ID details.",
+    inputSchema: z.object({
+      bot: z.string().describe('The bot that should do it: "claude", "duet", "grok-bot", "muse", "dots", "chatgpt", or one the owner added'), title: z.string().describe("A few words"),
+      instructions: z.string().describe("The whole task, ready to start from. That bot sees nothing else, so link what it needs, say where the result goes and what finished looks like"), why: z.string().default("").describe("One sentence for the owner"),
+      expires: z.string().optional().describe("YYYY-MM-DD, or never"), from: z.enum(["duet"]).optional().describe("Only for Claude Duet, to say who it is"),
+    }),
+  }, async (a) => text(await center.askBot(bot, a))),
 
   claim_task: ({ server, center, bot }) => server.registerTool("claim_task", {
     title: "Take a task", annotations: write,
