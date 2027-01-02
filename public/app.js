@@ -108,7 +108,7 @@ function jobForm(j) {
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, j ? "Save" : "Add job"), j && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm(`Delete ${j.name}? Its schedule and instructions are gone for good.`)) { await api("job-remove", { id: j.id }); $("sheet")?.close(); await load(); } }) }, "Delete")));
   return f;
 }
-const WAIT = () => (S.hub.state === "listening" || S.channels.some((c) => c.state === "listening") ? "Going to Duet now" : "Duet isn’t listening. It gets this when it is");
+const WAIT = () => (S.hub.state === "listening" || S.channels.some((c) => c.state === "listening") || B("duet")?.tested ? "Going to Duet now" : "Duet isn’t listening. It gets this when it is");
 const out = (u, t, c) => (web(u) ? el("a", { href: u, target: "_blank", rel: "noreferrer", class: c }, t) : t);
 /** Still yours to answer. Anything answered moves to Pending until its bot reports back. */
 const waiting = () => S.queue.filter((i) => !["held", "queued", "started"].includes(i.answer?.status));
@@ -916,7 +916,11 @@ const V = {
           step("Send this in Duet, in Everything.", c.message, link(b.home, "Open Duet")),
           el("li", {}, "Wake it up. Nothing real happens. Duet should answer within a minute.", el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: c.tested ? "btn" : "btn pri", type: "button", onclick: change("channel-test", { name: c.name }, on ? "Sent. It should wake within a minute." : "Saved. It runs when Everything connects.") }, c.tested ? "Test again" : "Wake it up")),
             el("p", { class: "s" }, dot(on ? "green" : c.state ? "red" : ""), on ? "Everything is listening." : { stopped: "Everything stopped listening. Send the message in step 1 again.", "can't wait": "Everything connected, but it can’t stay connected. Tell Claude in your build chat." }[c.state] ?? "Everything hasn’t connected yet. Send the message in step 1 first.", c.seen && el("span", { class: "m" }, ` Last heard ${when(c.seen)}.`)),
-            t && el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[t.status] ?? "amber"), late ? "The test is saved. It runs as soon as Everything connects." : { queued: "Waiting for Duet to pick it up.", started: "Picked up. Waiting for its answer.", ok: "It woke up and answered.", failed: `Didn’t work: ${t.result}`, waiting: t.result }[t.status])))];
+            t && el("p", { class: "s" }, dot({ ok: "green", failed: "red" }[t.status] ?? "amber"), late ? "The test is saved. It runs as soon as Everything connects." : { queued: "Waiting for Duet to pick it up.", started: "Picked up. Waiting for its answer.", ok: "It woke up and answered.", failed: `Didn’t work: ${t.result}`, waiting: t.result }[t.status])),
+          step("Add a doorbell, so this app can wake Duet when it isn’t listening. Send this in Everything.", T.duet.doorbell, link(b.home, "Open Duet")),
+          el("li", {}, "Open Claude’s scheduled tasks, pick Control Center doorbell, and press Edit. Under the triggers, add one and choose API, then save.", el("div", { class: "bar", style: "margin:8px 0" }, link("https://claude.ai/code/routines", "Open scheduled tasks"))),
+          paste(b),
+          el("li", {}, "Test the doorbell. This ends the open call first, so only the doorbell can bring Duet back. If nothing comes, send step 1 again.", el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: b.tested ? "btn" : "btn pri", type: "button", disabled: !b.linked, onclick: change("runner-test", { bot: "duet" }, "Doorbell rung. Give it a few minutes.") }, b.tested ? "Test again" : "Test doorbell"), el("span", { class: "m s" }, b.tested ? `Works since ${when(b.tested)}` : b.linked ? "Not tested yet. The result shows in step 2" : "Paste its Fire URL first"))))];
       },
       "grok-bot": (b) => [el("ol", { class: "steps" }, step("In the Grok bot you want to see, send this. Press Connect on its card, then sign in with your Control Center password. The page will name cursor.com, which runs Grok Bot’s sign-in.", T["grok-bot"].connect, link(b.home, "Open Grok Bot")), step("Send it this, so its schedules show here.", T["grok-bot"].report), step("In one bot, send this. It makes the routine this app will wake.", T["grok-bot"].work), paste(b), prove(b)), el("p", { class: "m s" }, "Schedules belong to each Grok bot, so do steps 1 and 2 in every bot you want to see.")],
       chatgpt: (b) => [el("ol", { class: "steps" },
@@ -951,7 +955,7 @@ const V = {
     ];
     /** One line on where each bot stands. */
     const status = (b) => {
-      if (b.id === "duet") { const h = S.hub; return h.state === "listening" ? (h.tested ? ["green", "Listening"] : ["amber", "Listening, not tested"]) : h.state === "stopped" ? ["red", "Stopped listening"] : h.state ? ["red", "Can’t stay connected"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"]; }
+      if (b.id === "duet") { const h = S.hub; return b.tested ? ["green", h.state === "listening" ? "Ready, listening" : "Ready, wakes by doorbell"] : h.state === "listening" ? (h.tested ? ["green", "Listening"] : ["amber", "Listening, not tested"]) : h.state === "stopped" ? ["red", "Stopped listening"] : h.state ? ["red", "Can’t stay connected"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"]; }
       return b.tested ? ["green", "Ready"] : b.linked ? ["amber", "Not tested"] : b.seen ? ["amber", "Connected, not tested"] : has(b.id) ? ["amber", "Schedules only"] : ["", "Not set up"];
     };
     const file = el("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: act(async () => {
