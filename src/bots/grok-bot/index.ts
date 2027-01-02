@@ -4,7 +4,7 @@ import type { Adapter } from "../types.ts";
 import { check, wake } from "./start.ts";
 
 export const grokBot: Adapter = {
-  id: "grok-bot", name: "Grok Bot", home: "https://grok.com/bot", starts: "now", signsInFrom: ["cursor.com"],
+  id: "grok-bot", name: "Grok Bot", home: "https://grok.com/bot", starts: "now", soon: "Wakes it now", runs: true, signsInFrom: ["cursor.com"],
   connect: { urlLabel: "Webhook address", keyLabel: "Key", check, wake },
   tools: ["get_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
   setup: {

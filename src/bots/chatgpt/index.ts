@@ -3,7 +3,7 @@ import { ONEDRIVE, QUEUE } from "../../tools.ts";
 import type { Adapter } from "../types.ts";
 
 export const chatgpt: Adapter = {
-  id: "chatgpt", name: "ChatGPT", home: "https://chatgpt.com/plugins", starts: "check-in",
+  id: "chatgpt", name: "ChatGPT", home: "https://chatgpt.com/plugins", starts: "check-in", soon: "When you ask ChatGPT to collect its work",
   signsInFrom: ["chatgpt.com", "openai.com"],
   tools: ["get_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health", ...ONEDRIVE],
   setup: {

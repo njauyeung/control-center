@@ -8,6 +8,7 @@ One connector, one folder per bot. Every bot connects to the same address, `/mcp
 | [`grok-bot/`](grok-bot/README.md) | This app wakes it, then it collects | Sign-in from cursor.com | Shared side built. Not tried on the real bot |
 | [`duet/`](duet/README.md) | Everything, its main channel, keeps a call open and passes work to the others | Shares Claude's sign-in, and says it is listening as Everything | Built. Wake-up test on a real channel is next |
 | [`chatgpt/`](chatgpt/README.md) | It collects when asked, or from a scheduled task | Sign-in from chatgpt.com | Shared side built. Not tried on a real account |
+| [`dots/`](dots/README.md) | It signs up for an event, this app wakes it, then it collects | ChatGPT's sign-in, at its own address `/mcp/dots` | Shared side built. Not tried on a real dot |
 | [`muse/`](muse/README.md) | It checks in twice a day and collects | Its own key | Shared side built. Not tried on the real bot |
 
 **Are you one of these bots, here to finish your side? Follow [BUILD.md](BUILD.md).**
@@ -33,6 +34,10 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 | `reply` (answer what the owner wrote on the Chat page) | Yes | Yes | Yes | Yes | Built |
 | `onedrive_…` (ChatGPT only: find, read, save and move files) | No | No | No | No | Built |
 | `save_job` (suggest a job, saved switched off) | Yes | No | No | No | Built |
+
+## Who takes schedules
+
+Only the always-on agents, marked `runs` in their folder: Duet, Grok Bot, Muse and Dots. Claude and ChatGPT stay connected for building and chat. A schedule one of them already has stays there until the owner moves it. A bot the owner added in Settings may take them too, once it passes its test.
 
 ## How work moves
 

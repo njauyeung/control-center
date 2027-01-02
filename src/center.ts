@@ -5,6 +5,7 @@ import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.
 import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor, TALK } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
+import { type Ask as EventAsk, Subscribers } from "./events.ts";
 import { Doorbell, type Ping } from "./ping.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
@@ -55,6 +56,7 @@ export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
   private chat!: Chat;
   private bell!: Doorbell;
+  private ears!: Subscribers;
   private drive = new OneDrive({ get: (k) => this.get(k), set: (k, v) => this.set(k, v) }, (why) => this.notify("problems", "OneDrive disconnected", why, "settings"));
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -107,6 +109,7 @@ export class Center extends DurableObject<Env> {
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'bot'")) this.sql("alter table job_runs add column bot text not null default 'claude'");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'note'")) this.sql("alter table job_runs add column note text not null default ''");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'ran_on'")) this.sql("alter table job_runs add column ran_on text not null default ''");
+    this.ears = new Subscribers((q, ...a) => this.sql(q, ...a));
     this.bell = new Doorbell((q, ...a) => this.sql(q, ...a));
     if (this.bell.fresh) this.countPickers();
   }
@@ -175,7 +178,7 @@ export class Center extends DurableObject<Env> {
     return this.sql("select b.*, s.at seen, k.bot has_key, l.url link, l.tested from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id left join links l on l.bot = b.id order by pos").map((b) => {
       const c = adapter(b.id)?.connect;
       return { id: b.id as string, name: b.name as string, home: b.home as string, seen: (b.seen ?? "") as string, hasKey: !!b.has_key, linked: !!b.link, tested: (b.tested ?? "") as string,
-        starts: adapter(b.id)?.starts ?? "check-in", connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
+        starts: adapter(b.id)?.starts ?? "check-in", soon: this.soon(b.id), runs: this.canTake(b.id), door: adapter(b.id)?.door?.path ?? "/mcp", listens: this.ears.until(b.id), connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
     });
   }
   private bot(id: string): Bot {
@@ -436,6 +439,11 @@ export class Center extends DurableObject<Env> {
     if (!r) throw new UserError(`Set up ${this.bot(bot).name} in Settings first.`);
     return { url: r.url, key: r.key, tested: r.tested ?? "" };
   }
+  /** A bot the owner added by hand has no folder saying what it is for, so it may take schedules once it passes its test. */
+  private canTake(bot: string): boolean { const a = adapter(bot); return !a || !!a.runs; }
+  private soon(bot: string): string { const a = adapter(bot); return !a ? "At its next check-in" : a.events && !this.ears.until(bot) ? "When it next looks for work" : a.soon; }
+  /** Schedules only move to always-on agents. One that Claude or ChatGPT already has stays until it is moved. */
+  private takes(bot: string) { if (!this.canTake(bot)) throw new UserError(`${this.bot(bot).name} doesn't take schedules. Pick ${this.bots().filter((b) => b.runs).map((b) => b.name).join(", ").replace(/, ([^,]+)$/, " or $1")}.`); }
   private ready(bot: string) {
     // Duet has no address to wake. Everything answering its test is what shows it works.
     if (bot === "duet") return this.hears(HUB);
@@ -443,6 +451,12 @@ export class Center extends DurableObject<Env> {
   }
   /** The work is already waiting, so a wake-up that fails loses nothing. The bot can still collect it later. */
   private async wake(bot: string, unattended: boolean) {
+    if (adapter(bot)?.events) {
+      if (await this.ears.ring(bot, this.waitingFor(bot))) return;
+      const why = `${this.bot(bot).name} couldn't be woken. The work is waiting for it, and this app tries again within half an hour.`;
+      if (!unattended) throw new UserError(why);
+      return this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
+    }
     const link = this.one("select url, key from links where bot = ? and url <> ''", bot), wake = adapter(bot)?.connect?.wake;
     if (!link || !wake) return;
     try { await wake({ url: link.url, key: link.key }); } catch (e) {
@@ -451,6 +465,10 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
     }
   }
+  /** What was sent to a bot and not collected yet. Open tasks don't count, because they stay open after it has seen them. */
+  private waitingFor(bot: string): number { return ["job_runs", "changes", "decisions"].reduce((n, t) => n + (this.one(`select count(*) c from ${t} where bot = ? and status = 'queued'`, bot)!.c as number), 0); }
+  subscribe(bot: string, a: EventAsk) { return this.ears.add(bot, a); }
+  unsubscribe(bot: string, url: string) { this.ears.drop(bot, url); }
   private async store(j: Job) {
     this.sql("insert or replace into jobs values(?,?,?)", j.id, JSON.stringify(j), j.on ? nextRun(j.when, Date.now()) : 0);
     this.countPickers();
@@ -510,6 +528,7 @@ export class Center extends DurableObject<Env> {
       if (!MODELS.includes(model)) throw new UserError("Pick Opus, Sonnet or Haiku.");
       if (this.jobs().some((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== old?.id)) throw new UserError(`There is already a job called ${name}.`);
       this.bot(bot);
+      if (old && bot !== old.bot) this.takes(bot);
       if (old?.on && bot !== old.bot) this.ready(bot);
       const j: Job = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name: short(name, 80), bot, model, instructions: instructions.slice(0, 30_000), context: String(d.context ?? old?.context ?? "").trim().slice(0, 20_000),
         when: d.when ? checkWhen(d.when) : (old?.when ?? checkWhen({})), on: old?.on ?? false, origin: old?.origin ?? String(d.origin ?? ""), ...((old?.replaces || typeof d.replaces === "string") && { replaces: old?.replaces ?? d.replaces }) };
@@ -544,11 +563,12 @@ export class Center extends DurableObject<Env> {
   }
   async runJob(id: string, note = ""): Promise<Result<null>> { return this.wrap(async () => { const j = this.job(id); if (j.bot !== "claude") this.ready(j.bot); await this.start(j, "you", short(note.trim(), 4000)); return null; }); }
   /** A new task from the owner. With days it becomes a schedule that is on. Without them it runs once, now. */
-  async addTask(d: Row): Promise<Result<{ id: string }>> {
+  async addTask(d: Row): Promise<Result<{ id: string; note: string }>> {
     return this.wrap(async () => {
       const what = String(d.instructions ?? "").trim(), bot = String(d.bot ?? ""), base = short(String(d.name ?? "").trim() || what.split("\n")[0]!, 70), once = !d.when;
       if (!what) throw new UserError("Say what it should do.");
       if (!bot) throw new UserError("Pick who does it.");
+      if (!once) this.takes(bot);
       this.ready(bot);
       for (const j of this.jobs().filter((x) => x.origin === ONCE)) if (!this.one("select 1 from job_runs where job = ? and at > ?", j.id, new Date(Date.now() - 30 * 864e5).toISOString())) await this.removeJob(j.id);
       const taken = new Set(this.jobs().map((j) => j.name.toLowerCase())); let name = base;
@@ -557,9 +577,10 @@ export class Center extends DurableObject<Env> {
       const saved = await this.saveJob({ name, bot, model: d.model, instructions: what, when: d.when, origin: once ? ONCE : "" });
       if (!saved.ok) throw new UserError(saved.error);
       const r = once ? await this.runJob(saved.value.id) : await this.turnJob(saved.value.id, true);
-      if (!r.ok && !(once && bot !== "claude")) { this.sql("delete from job_runs where job = ?", saved.value.id); await this.removeJob(saved.value.id); }
-      if (!r.ok) throw new UserError(r.error);
-      return saved.value;
+      // A bot that couldn't be woken still has the task waiting. Adding it again would do it twice.
+      if (!r.ok && once && bot !== "claude") return { id: saved.value.id, note: r.error };
+      if (!r.ok) { this.sql("delete from job_runs where job = ?", saved.value.id); await this.removeJob(saved.value.id); throw new UserError(r.error); }
+      return { id: saved.value.id, note: "" };
     });
   }
   async removeJob(id: string) { this.sql("delete from jobs where id = ?", id); this.sql("delete from job_runs where job = ? and status = 'queued'", id); this.countPickers(); await this.wind(); }
@@ -607,7 +628,7 @@ export class Center extends DurableObject<Env> {
   private reacher(s = this.snapshot()) {
     const said = new Map(this.sql("select bot, app, can from access").map((r) => [`${r.bot}/${r.app}`, r.can as string])), seen = new Set(this.routines().flatMap((r) => r.apps.map((x) => `${r.bot}/${loginName(x)}`)));
     for (const a of s.agents) if (a.home && !a.draft) for (const n of a.needs ?? []) seen.add(`${a.bot}/${n.app}`);
-    if (this.drive.status().on) said.set("chatgpt/OneDrive", "write");
+    if (this.drive.status().on) for (const b of BOTS) if (b.tools.includes("onedrive_write")) said.set(`${b.id}/OneDrive`, "write");
     return (bot: string, app: string) => { const k = `${bot}/${app}`; return ({ write: "yes", read: "read", no: "no" } as const)[said.get(k) as "no"] ?? (seen.has(k) ? "yes" : "?"); };
   }
   /** For each bot, what it can reach of everything the agents need. */
@@ -666,6 +687,7 @@ export class Center extends DurableObject<Env> {
       const s = this.snapshot(), a = s.agents.find((x) => x.name === d.agent && x.home), to = this.bot(String(d.to)).id;
       if (!a) throw new UserError("That agent isn't in your agents repo.");
       if (this.openMove(a.name)) throw new UserError(`${a.name} is already being switched. Cancel that first.`);
+      if (to !== a.bot) this.takes(to);
       this.ready(to);
       const slots = this.checkSlots(d.slots), others = this.jobs().filter((j) => j.origin !== AGENT + a.name);
       const taken = slots.find((x) => others.some((j) => j.name.toLowerCase() === x.name.toLowerCase() && !this.same(j, a.name)));
@@ -799,6 +821,7 @@ export class Center extends DurableObject<Env> {
     if (bot === "duet") return { error: "Duet channels use wait_for_work instead." };
     if (!this.bots().some((b) => b.id === bot)) return { error: `There is no bot "${bot}".` };
     this.saw(bot);
+    this.ears.collected(bot);
     const jobs = this.takeJobs(bot), at = now();
     // One Grok bot can't change another's schedules, so it only gets its own.
     const mine = this.sql("select * from changes where bot = ? and status = 'queued' and (owner = '' or owner = ?) order by at", bot, reporter);
@@ -1133,6 +1156,9 @@ export class Center extends DurableObject<Env> {
       this.sql("update channels set state = 'stopped' where name = ?", c.name);
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
+    // A wake-up that got lost is sent again, a few times at most.
+    for (const b of BOTS) if (b.events && this.waitingFor(b.id)) await this.ears.ring(b.id, this.waitingFor(b.id));
+    for (const b of this.ears.expire()) await this.notify("problems", `${this.bot(b).name} stopped listening`, "New work will wait. Send it the message in Settings again.", "settings");
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     this.chat.clean(before(180 * 24 * 60));
     // Answers to queue items are kept for good. Tests and instructions aren't.

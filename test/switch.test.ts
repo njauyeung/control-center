@@ -140,7 +140,24 @@ test("a new task runs once without joining Schedules, or repeats and is on", asy
   const c = await ok("task-add", { bot: "grok-bot", name: "Weekly fintechs", instructions: "Find ten", when: daily });
   s = await state(); assert.equal(s.jobs.find((j: any) => j.id === c.id).on, true);
   assert.match(await err("task-add", { bot: "grok-bot", name: "Weekly fintechs", instructions: "Again", when: daily }), /already a job/);
+  assert.match(await err("task-add", { bot: "claude", name: "No", instructions: "Again", when: daily }), /doesn't take schedules/);
   await ok("job-remove", { id: c.id });
+});
+
+test("a bot added by hand gets everything the known ones do", async () => {
+  await ok("bot-add", { name: "Scout", home: "" });
+  const scout = await join_((await ok("key", { id: "scout" })).key), of = async () => (await state()).bots.find((b: any) => b.id === "scout");
+  assert.deepEqual([(await of()).runs, (await of()).soon, typeof (await state()).logins.scout.apps], [true, "At its next check-in", "object"]);
+  assert.match(await err("task-add", { bot: "scout", instructions: "Look" }), /Scout/);
+  await ok("runner-test", { bot: "scout" });
+  await use(scout, "log_run", { agent: (await use(scout, "get_work", { bot: "scout" })).jobs[0].id, status: "ok", summary: "x" });
+  await ok("task-add", { bot: "scout", instructions: "Look around" });
+  const { id } = await ok("task-add", { bot: "scout", name: "Scout daily", instructions: "Look", when: daily });
+  assert.deepEqual((await use(scout, "get_work", { bot: "scout" })).jobs.map((j: any) => j.instructions), ["Look around"]);
+  assert.equal((await state()).jobs.find((j: any) => j.id === id).on, true);
+  await ok("say", { text: "Hello", to: ["scout"] });
+  assert.equal((await use(scout, "get_work", { bot: "scout" })).decisions.length, 1);
+  await ok("job-remove", { id });
 });
 
 test("one agent's answers can be sent without the rest", async () => {

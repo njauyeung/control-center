@@ -1,7 +1,7 @@
 /** The front door: sign-in, the page, its API, and the connector bots use. */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ARCHIVE, Center, type Env, type Result } from "./center.ts";
-import { botFrom, KEY_PREFIX, toolsFor } from "./bots/index.ts";
+import { botAt, botFrom, KEY_PREFIX, toolsFor } from "./bots/index.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -139,7 +139,7 @@ const app = {
   },
 };
 // Sign-ins made before bots were told apart carry no name. Only Claude had connected by then.
-const connector = { fetch: (request: Request, env: AppEnv, ctx: ExecutionContext) => mcp(request, center(env), (ctx.props as { bot?: string })?.bot ?? "claude") };
+const connector = { fetch: (request: Request, env: AppEnv, ctx: ExecutionContext) => mcp(request, center(env), botAt(new URL(request.url).pathname, (ctx.props as { bot?: string })?.bot ?? "claude")) };
 
 // The connector's address is part of every key it hands out, so there is one provider per address.
 const providers = new Map<string, OAuthProvider<AppEnv>>();

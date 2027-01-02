@@ -12,6 +12,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
 - `chat.ts` keeps what the owner and the bots write to each other.
 - `ping.ts` is the doorbell for bots that can't be woken.
+- `events.ts` wakes bots that sign up for events over the connector.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -66,6 +67,14 @@ Muse can't be woken, so something on its side polls `GET /api/muse/ping` every m
 - Database triggers move it, in the same write as the change. A new kind of work that `get_work` hands over needs its table added in `ping.ts`.
 - An answer counts once the owner sends it. While it is held in Pending, `get_work` wouldn't hand it over either.
 
+## Waking Dots
+
+Dots signs up for one event, `work.waiting`, through the connector (MCP Events). This app checks that the address it gives answers, keeps the sign-up until it runs out, and sends a signed note when work arrives. The note is only a count.
+
+- Each note can cost the bot a run. So there is one until the bot calls `get_work`, and a lost one is repeated at most twice, by the half-hourly check.
+- Only the newest sign-up rings. An address that answers 410 is forgotten.
+- OpenAI follows a draft of the spec, so the `events` capability and the error codes are the draft's. All of it is in `events.ts`.
+
 ## Rules and fixes
 
 Bots use `suggest` without being asked, but only while the owner is talking with them. A `rule` must help more than one agent or kind of work, and ends up in the preferences repo. An `agent_fix` is for exactly one agent, and carries the exact edits, shown as a before and after. The app checks them against the agents repo first, and only allows that agent's own folder. The app refuses a rule that names only one agent. Neither does anything until the owner approves it, and turning one down needs no bot.
@@ -78,9 +87,22 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 - A new file never replaces one that is there. A change needs the version the bot read, so two bots can't overwrite each other.
 - Files that usually hold keys, such as `.env`, can't be read, written or moved.
 
+## The page
+
+`public/app.js` draws everything from `state()`. It doesn't name the bots, apart from their setup steps in Settings and the few ways Claude, Duet and ChatGPT really differ.
+
+- `pieces()` lists every piece of work once, in one of four places: needs approval, pending, bot to bot, finished. The bot cards, the bot sidebar and the pipeline all read it, so a new kind of work is added there and shows in all three.
+- The percentage on a card is what the bot finished in 7 days, out of that plus everything still open.
+- Edits on the Schedules page are `drafts` in the browser. Nothing is sent before Save.
+- **Add task** calls `task-add`. With days it makes a schedule that is on. Without, it makes a job with origin `once`, which runs now, stays out of Schedules, and is removed 30 days after its last run.
+
 ## Add a bot
 
-To see its schedules only, use **Settings, Add another bot**, then have it call `save_routines` through the connector. To run jobs on it, give it a folder. See `src/bots/README.md`.
+**Settings, Add another bot** is enough for one that collects its own work: give it a key and press Test. It then has a card, a sidebar, chat, tasks and schedules, and a badge with its first letter.
+
+Give it a folder in `src/bots/` when this app has to wake it, or it needs its own tools or setup steps. The folder says how work reaches it (`starts`, `events`), how soon (`soon`), and whether it takes schedules (`runs`). Its picture goes in `public/icons.js`. See `src/bots/README.md`.
+
+A new agent needs nothing here. Its folder in the agents repo is read at the next refresh.
 
 ## Who runs which agent
 An agent's bot and schedule start out as its `instructions.md` says. Once the owner picks them on the Schedules page, this app's jobs with origin `agent:<name>` decide, and `agents()` in `center.ts` applies that everywhere.
