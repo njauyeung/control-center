@@ -1046,6 +1046,7 @@ const V = {
       const r = await api("restore", d); await load(); say(`Added ${n(r.jobs, "job")}, ${n(r.breaks, "problem")} and ${n(r.reports, "report")}. Jobs start switched off.`);
     }) });
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
+      box("look", "Appearance", "", look()),
       box("bots", "Bots", "Every bot this app works with. Open one to connect or test it.",
         S.bots.map((b) => fold("bot-" + b.id, line(b.name, (([c, t]) => el("span", {}, dot(c), t))(status(b)), el("span", { class: "m s seen" }, b.seen && `Last connected ${when(b.seen)}`)),
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
@@ -1089,6 +1090,11 @@ const V = {
   },
 };
 
+/** Light or dark, on this device. The change shows at once. */
+function look() {
+  const pair = [["light", "Light"], ["dark", "Dark"]].map(([id, label]) => el("button", { type: "button", "aria-pressed": String(theme.now() === id), onclick: () => { theme.set(id); for (const [i, b] of pair.entries()) b.setAttribute("aria-pressed", String((i ? "dark" : "light") === id)); } }, label));
+  return el("div", { class: "line flip" }, el("span", {}, "This device"), el("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, pair));
+}
 /** Notifications on this device: one switch, or the reason there isn't one. */
 function phonePart() {
   const row = (v, sub) => el("div", { class: "line flip" }, el("span", {}, "This device", sub && el("span", { class: "m s", style: "display:block" }, sub)), v);

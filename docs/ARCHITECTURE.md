@@ -124,7 +124,7 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 
 ## The chat bar
 
-It is at the bottom of every page, drawn by `drawTalk()` outside the page itself, so redrawing a page never touches what is being typed. It follows light and dark mode like the rest. Dictation is the browser's own, and is hidden where there is none.
+It is at the bottom of every page, drawn by `drawTalk()` outside the page itself, so redrawing a page never touches what is being typed. It follows light and dark mode like the rest. `theme.js` applies the choice from Settings, Appearance before the page is drawn. It is kept per device, and without one the app follows the device. Dictation is the browser's own, and is hidden where there is none.
 
 The app reads the repos again when it is opened or come back to (`freshen()`), so no page has a refresh button.
 
