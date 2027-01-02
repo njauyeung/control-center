@@ -11,8 +11,10 @@ type Row = Record<string, any>;
 type Sql = (q: string, ...a: unknown[]) => Row[];
 export const WORK = "work.waiting";
 const HOUR = 36e5, MINUTE = 6e4, LONGEST = 30 * 24 * HOUR, USUAL = 7 * 24 * HOUR, SHORTEST = 10 * MINUTE;
+/** An hour and a little, because the two clocks may differ. */
+const WINDOW = HOUR + MINUTE;
 /** One note is enough until the bot collects, unless it went missing. After this many it is left alone, because each one costs the bot a run. */
-const AGAIN = 10 * MINUTE, MOST = 3;
+const AGAIN = 20 * MINUTE, MOST = 3;
 
 const EVENT = {
   name: WORK, delivery: ["webhook"],
@@ -69,6 +71,8 @@ export class Subscribers {
     this.sql = sql;
     // `rung` and `rings` count the notes since the bot last collected. `old` is its previous secret, for a few minutes after a change.
     sql("create table if not exists listeners(id text primary key, bot text not null, url text not null, secret text not null, old text not null default '', changed integer not null default 0, made integer not null, until integer not null, rung integer not null default 0, rings integer not null default 0, event text not null default '')");
+    // When the latest notes went out, so a bot with an hourly limit isn't sent one it would ignore.
+    if (!sql("select 1 from pragma_table_info('listeners') where name = 'sent'").length) sql("alter table listeners add column sent text not null default '[]'");
   }
   private async post(l: Row, id: string, payload: object): Promise<Response | null> {
     const body = JSON.stringify(payload), at = Math.floor(Date.now() / 1000), secrets = [l.secret, ...(l.old && Date.now() - l.changed < AGAIN ? [l.old] : [])];
@@ -102,16 +106,21 @@ export class Subscribers {
   until(bot: string): string { const r = this.sql("select max(until) u from listeners where bot = ? and until > ?", bot, Date.now())[0]; return r?.u ? new Date(r.u).toISOString() : ""; }
   /** The bot came for its work, so the next piece rings again. */
   collected(bot: string) { this.sql("update listeners set rings = 0, event = '' where bot = ? and rings > 0", bot); }
-  /** Tells the bot, unless it was just told. False when it is signed up and couldn't be reached. Only the newest sign-up rings, so one piece of work starts one run. */
-  async ring(bot: string, pending: number): Promise<boolean> {
+  private newest(bot: string): Row | undefined { return this.sql("select * from listeners where bot = ? and until > ? order by made desc, id limit 1", bot, Date.now())[0]; }
+  private lately(l: Row): number[] { return (JSON.parse(l.sent) as number[]).filter((t) => Date.now() - t < WINDOW); }
+  /** When the next note may go out for work that is being held back by the hourly limit, or 0 when nothing holds it. */
+  free(bot: string, perHour: number): number { const l = this.newest(bot), t = l ? this.lately(l) : []; return l && !l.rings && t.length >= perHour ? t[t.length - perHour] + WINDOW : 0; }
+  /** Tells the bot, unless it was just told or has had its most for this hour. False when it is signed up and couldn't be reached. Only the newest sign-up rings, so one piece of work starts one run. */
+  async ring(bot: string, pending: number, perHour: number): Promise<boolean> {
     for (;;) {
-      const l = this.sql("select * from listeners where bot = ? and until > ? order by made desc, id limit 1", bot, Date.now())[0];
-      if (!l || l.rings >= MOST || (l.rings > 0 && Date.now() - l.rung < AGAIN)) return true;
-      // Written first, so work that arrives while this is on its way doesn't ring twice. A repeat keeps its id, so it can be recognised.
+      const l = this.newest(bot);
+      if (!l || l.rings >= MOST || (l.rings > 0 && Date.now() - l.rung < AGAIN) || this.lately(l).length >= perHour) return true;
+      // Written first, so work that arrives while this is on its way doesn't ring twice. One that failed keeps its id, so it can be recognised.
       const event = l.event || `evt_${crypto.randomUUID()}`;
       this.sql("update listeners set rings = rings + 1, rung = ?, event = ? where id = ?", Date.now(), event, l.id);
       const r = await this.post(l, event, { eventId: event, name: WORK, timestamp: new Date().toISOString(), data: { pending }, cursor: null });
-      if (r?.ok) return true;
+      // It arrived, and counts for this hour. If the bot still doesn't come, the next note is a new one and not a copy to ignore.
+      if (r?.ok) { this.sql("update listeners set event = '', sent = ? where id = ?", JSON.stringify([...this.lately(l), Date.now()]), l.id); return true; }
       if (r?.status !== 410) return false;
       this.sql("delete from listeners where id = ?", l.id);
       if (!this.until(bot)) return false;

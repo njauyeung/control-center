@@ -4,7 +4,7 @@ import type { Adapter } from "../types.ts";
 
 const AT = "@Control Center Dots";
 export const dots: Adapter = {
-  id: "dots", name: "Dots", home: "https://chatgpt.com/plugins", starts: "check-in", soon: "Wakes it now", runs: true, events: true,
+  id: "dots", name: "Dots", home: "https://chatgpt.com/plugins", starts: "check-in", soon: "Wakes it, at most twice an hour", runs: true, events: { perHour: 2 },
   // A dot uses ChatGPT's plugins and its sign-in, so its own address is what tells the two apart.
   signsInFrom: [], door: { path: "/mcp/dots", shares: chatgpt.id },
   tools: chatgpt.tools,

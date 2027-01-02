@@ -72,6 +72,7 @@ Muse can't be woken, so something on its side polls `GET /api/muse/ping` every m
 Dots signs up for one event, `work.waiting`, through the connector (MCP Events). This app checks that the address it gives answers, keeps the sign-up until it runs out, and sends a signed note when work arrives. The note is only a count.
 
 - Each note can cost the bot a run. So there is one until the bot calls `get_work`, and a lost one is repeated at most twice, by the half-hourly check.
+- ChatGPT acts on two an hour. A third is held until the hour allows it, by the same alarm that starts jobs, so nothing is sent that would be ignored.
 - Only the newest sign-up rings. An address that answers 410 is forgotten.
 - OpenAI follows a draft of the spec, so the `events` capability and the error codes are the draft's. All of it is in `events.ts`.
 

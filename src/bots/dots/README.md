@@ -2,7 +2,7 @@
 
 OpenAI's always-on agents, inside ChatGPT. Kept apart from [ChatGPT](../chatgpt/README.md): a dot runs scheduled work, and ChatGPT is for building.
 
-**Status:** the shared side is built. Not tried on a real dot yet.
+**Status:** a real dot has signed up for `work.waiting` (2027-01-01).
 
 ## How it works
 - A dot has no plugins or sign-in of its own. It uses the ones on the ChatGPT account, so the sign-in can't say who is calling. Dots therefore has its own address, `/mcp/dots`, added in ChatGPT as a second plugin called Control Center Dots.
@@ -15,6 +15,7 @@ OpenAI's always-on agents, inside ChatGPT. Kept apart from [ChatGPT](../chatgpt/
 - Background actions go through automatic approval checks, and some may stop to ask the owner.
 - OpenAI says dots can subscribe to MCP Events. Whether that includes a custom server isn't documented.
 - ChatGPT may need event-triggered tasks allowed in its settings.
+- A dot reported that ChatGPT shows two runs an hour for this subscription. `perHour` in `index.ts` keeps to it.
 - ChatGPT Plus limits how much a dot does in a day.
 
 ## Find out

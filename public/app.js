@@ -927,7 +927,7 @@ const V = {
         step("Press Test it below, then send this. Send it again whenever you want ChatGPT to collect its work.", T.chatgpt.work), prove(b),
         step("For your files, connect OneDrive further down this page, refresh the plugin in ChatGPT, then send this.", T.chatgpt.onedrive)),
         el("p", { class: "m s" }, "ChatGPT may ask you to confirm each time it saves something. After this app gets new tools, open the plugin’s settings in ChatGPT and refresh it.")],
-      dots: (b) => { const at = mcp + b.door.slice(4); return [el("p", { class: "m s" }, "Your always-on agent in ChatGPT. It shares ChatGPT’s sign-in, so it gets its own plugin with its own address."), el("ol", { class: "steps" },
+      dots: (b) => { const at = mcp + b.door.slice(4); return [el("p", { class: "m s" }, "Your always-on agent in ChatGPT. ChatGPT lets it be woken twice an hour, and each time it collects everything waiting. It shares ChatGPT’s sign-in, so it gets its own plugin with its own address."), el("ol", { class: "steps" },
         el("li", {}, "On a computer, open ChatGPT’s Plugins page, press the plus button, then Add custom MCP server. Name it Control Center Dots and paste this as the Server URL. Keep the plugin you have for ChatGPT.", el("pre", { style: "margin:8px 0" }, at), el("div", { class: "bar", style: "margin:8px 0" }, copy(at, "Copy address"), link(b.home, "Open Plugins"))),
         el("li", {}, "Choose OAuth and leave any client ID or secret empty. Accept the warning, press Create as a plugin, install it, and sign in with your Control Center password."),
         step("Send this to your dot, not in a regular chat.", T.dots.hello),

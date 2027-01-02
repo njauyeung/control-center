@@ -451,8 +451,11 @@ export class Center extends DurableObject<Env> {
   }
   /** The work is already waiting, so a wake-up that fails loses nothing. The bot can still collect it later. */
   private async wake(bot: string, unattended: boolean) {
-    if (adapter(bot)?.events) {
-      if (await this.ears.ring(bot, this.waitingFor(bot))) return;
+    const limit = adapter(bot)?.events;
+    if (limit) {
+      const told = await this.ears.ring(bot, this.waitingFor(bot), limit.perHour);
+      await this.wind();
+      if (told) return;
       const why = `${this.bot(bot).name} couldn't be woken. The work is waiting for it, and this app tries again within half an hour.`;
       if (!unattended) throw new UserError(why);
       return this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
@@ -474,9 +477,11 @@ export class Center extends DurableObject<Env> {
     this.countPickers();
     await this.wind();
   }
-  /** Sets the one alarm to the earliest job that is due. */
+  /** Wakes the bots that had their most wake-ups for an hour, once they may have another. */
+  private async ringHeld() { for (const b of BOTS) if (b.events && this.waitingFor(b.id)) await this.ears.ring(b.id, this.waitingFor(b.id), b.events.perHour); }
+  /** Sets the one alarm to the earliest job that is due, or the earliest wake-up being held back. */
   private async wind() {
-    const next = this.one("select min(next) n from jobs where next > 0")?.n as number | null;
+    const times = [this.one("select min(next) n from jobs where next > 0")?.n as number, ...BOTS.map((b) => (b.events && this.waitingFor(b.id) ? this.ears.free(b.id, b.events.perHour) : 0))].filter(Boolean), next = times.length && Math.min(...times);
     if (next) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000)); else await this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -489,6 +494,8 @@ export class Center extends DurableObject<Env> {
       if (at - d.next > 180 * MINUTE) this.record(j, "schedule", "missed", "This app was unreachable when it was due."), await this.notify("problems", `${j.name} missed its run`, "This app was unreachable when it was due. Run it now if you still need it.", "schedules");
       else await this.start(j, "schedule").catch((e) => { if (!(e instanceof UserError)) console.error(e); });
     }
+    await this.ringHeld();
+    await this.wind();
   }
   private record(j: { id: string; name: string; bot: string; model: string }, how: string, status: string, summary = "", note = ""): string {
     const id = crypto.randomUUID().slice(0, 8);
@@ -1157,7 +1164,8 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
     // A wake-up that got lost is sent again, a few times at most.
-    for (const b of BOTS) if (b.events && this.waitingFor(b.id)) await this.ears.ring(b.id, this.waitingFor(b.id));
+    await this.ringHeld();
+    await this.wind();
     for (const b of this.ears.expire()) await this.notify("problems", `${this.bot(b).name} stopped listening`, "New work will wait. Send it the message in Settings again.", "settings");
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     this.chat.clean(before(180 * 24 * 60));

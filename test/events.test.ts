@@ -21,6 +21,9 @@ const sub = (x: object = {}, modern = false) => rpc("events/subscribe", { name: 
 const collect = async () => JSON.parse((await rpc("tools/call", { name: "get_work", arguments: { bot: "dots" } })).result.content[0].text);
 const rings = () => posts.filter((p) => p.body.name === "work.waiting");
 const signed = (p: (typeof posts)[number], secret: string) => p.headers["webhook-signature"].split(" ").includes(`v1,${createHmac("sha256", Buffer.from(secret.slice(6), "base64")).update(`${p.headers["webhook-id"]}.${p.headers["webhook-timestamp"]}.${p.raw}`).digest("base64")}`);
+/** A new sign-up in place of the old one, because each has its own hourly limit. */
+let at = HOOK, n = 0;
+const fresh = async () => { await rpc("events/unsubscribe", { name: "work.waiting", arguments: {}, delivery: { mode: "webhook", url: at } }); at = `${HOOK}${++n}`; assert.ok((await sub({ delivery: { mode: "webhook", url: at, secret: SECRET } })).result.id); posts.length = 0; };
 const listens = async () => (await app.call("state")).body.bots.find((b: any) => b.id === "dots").listens;
 
 before(async () => {
@@ -78,15 +81,21 @@ test("work rings once, signed, until it is collected", async () => {
 });
 
 test("a new secret is proven again, and both sign for a while", async () => {
-  posts.length = 0;
-  assert.ok((await sub({ delivery: { mode: "webhook", url: HOOK, secret: NEXT } })).result.id);
+  await fresh();
+  assert.ok((await sub({ delivery: { mode: "webhook", url: at, secret: NEXT } })).result.id);
   assert.equal(posts[0].body.type, "verification");
   await ok("say", { text: "One", to: ["dots"] });
   assert.ok(signed(rings()[0], NEXT) && signed(rings()[0], SECRET));
   await collect();
+  await ok("say", { text: "Two", to: ["dots"] });
+  await collect();
+  await ok("say", { text: "Three, in the same hour", to: ["dots"] });
+  assert.equal(rings().length, 2); // held for later, and still there to collect
+  assert.equal((await collect()).decisions.length, 1);
 });
 
 test("a wake-up that fails keeps the work, and a dead address is forgotten", async () => {
+  await fresh();
   const good = answer;
   answer = () => new MfResponse("", { status: 503 });
   assert.equal((await ok("say", { text: "Lost", to: ["dots"] })).sent, 0);
@@ -108,19 +117,45 @@ test("unsubscribing stops it, and the secret stays out of the page and the backu
   assert.equal(await listens(), "");
 });
 
-test("a lost wake-up is repeated with the same id, three at most, and a sign-up that ran out is cleared", async () => {
-  const db = new DatabaseSync(":memory:"), sql = (q: string, ...a: unknown[]) => { if (/^\s*create/i.test(q)) { db.exec(q); return []; } return db.prepare(q).all(...(a as any[])) as any[]; };
-  const ears = new Subscribers(sql), ids: string[] = [], real = globalThis.fetch, later = () => sql("update listeners set rung = rung - 3600000");
-  globalThis.fetch = (async (_: string, i: any) => { const b = JSON.parse(i.body); if (b.eventId) ids.push(b.eventId); return Response.json({ challenge: b.challenge }); }) as any;
+/** The sign-ups on a database in memory, with a stand-in for the address and a clock that can be moved on. */
+async function ears() {
+  const db = new DatabaseSync(":memory:"), sql = (q: string, ...a: unknown[]) => { if (/^\s*(create|alter)/i.test(q)) { db.exec(q); return []; } return db.prepare(q).all(...(a as any[])) as any[]; };
+  const real = [globalThis.fetch, Date.now] as const, ids: string[] = []; let skip = 0, status = 200;
+  Date.now = () => real[1]() + skip;
+  globalThis.fetch = (async (_: string, i: any) => { const b = JSON.parse(i.body); if (b.eventId) ids.push(b.eventId); return Response.json({ challenge: b.challenge }, { status }); }) as any;
+  const e = new Subscribers(sql);
+  assert.ok(!("error" in await e.add("dots", { name: "work.waiting", args: {}, url: HOOK, mode: "webhook", secret: SECRET })));
+  return { e, ids, later: (min: number) => { skip += min * 60_000; }, answer: (s: number) => { status = s; }, done: () => { [globalThis.fetch, Date.now] = real; } };
+}
+
+test("no more than two wake-ups an hour, and the third goes out when the hour allows it", async () => {
+  const { e, ids, later, done } = await ears();
   try {
-    assert.ok(!("error" in await ears.add("dots", { name: "work.waiting", args: {}, url: HOOK, mode: "webhook", secret: SECRET })));
-    for (let n = 0; n < 5; n++) { await ears.ring("dots", 1); await ears.ring("dots", 1); later(); }
-    assert.deepEqual([ids.length, new Set(ids).size], [3, 1]);
-    ears.collected("dots");
-    await ears.ring("dots", 1);
-    assert.equal(new Set(ids).size, 2);
-    assert.deepEqual(ears.expire(), []);
-    sql("update listeners set until = 1");
-    assert.deepEqual([ears.until("dots"), ears.expire(), ears.expire()], ["", ["dots"], []]);
-  } finally { globalThis.fetch = real; }
+    for (const min of [0, 5]) { later(min); await e.ring("dots", 1, 2); e.collected("dots"); }
+    assert.deepEqual([ids.length, e.free("dots", 2) > 0], [2, true]);
+    await e.ring("dots", 1, 2);
+    assert.equal(ids.length, 2);
+    const wait = e.free("dots", 2) - Date.now();
+    assert.ok(wait > 55 * 60_000 && wait <= 56 * 60_000, String(wait));
+    later(57);
+    assert.equal(e.free("dots", 2), 0);
+    await e.ring("dots", 1, 2);
+    assert.equal(ids.length, 3);
+  } finally { done(); }
+});
+
+test("a wake-up nobody acts on is repeated twice at most, and one that failed keeps its id", async () => {
+  const { e, ids, later, answer, done } = await ears();
+  try {
+    answer(503);
+    assert.equal(await e.ring("dots", 1, 2), false);
+    later(70); answer(200);
+    for (let n = 0; n < 5; n++) { await e.ring("dots", 1, 2); await e.ring("dots", 1, 2); later(70); }
+    assert.deepEqual([ids.length, new Set(ids).size], [3, 2]);
+    e.collected("dots");
+    await e.ring("dots", 1, 2);
+    assert.equal(ids.length, 4);
+    later(31 * 24 * 60);
+    assert.deepEqual([e.until("dots"), e.expire(), e.expire()], ["", ["dots"], []]);
+  } finally { done(); }
 });
