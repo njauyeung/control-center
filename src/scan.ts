@@ -1,5 +1,6 @@
 /** Works out what each agent is, when it runs and what it reads, from the files in the agents repo. */
 import type { Bot } from "./bots/index.ts";
+import { type Need, needsOf } from "./switch.ts";
 
 export type Read = { category: string; name: string; words: number };
 export type Agent = {
@@ -7,6 +8,8 @@ export type Agent = {
   reads: Read[]; missing: string[]; queue: number; flow: Flow;
   /** Its instructions file, or "" for a task that is only a prompt. */ home: string;
   /** Its instructions tell it to pick up work other agents leave for it. */ picks?: boolean;
+  /** Logins it can't work without. */ needs?: Need[];
+  /** Bots that have a file of their own in its folder. */ botFiles?: string[];
 };
 /** One job from start to finish, for the workflow map. `asks` means the owner has to say yes first. */
 export type Flow = { after: string[]; reads: { name: string; use: string }[]; writes: { name: string; use: string; asks: boolean }[]; asks: boolean };
@@ -16,7 +19,7 @@ export type Item = {
   /** Only for a rule or an agent fix a bot proposes. */ suggestion?: Suggestion;
 };
 /** `applies_to` is what a rule helps. `agent` and `changes` are what a fix edits. `said` is the owner's own words. */
-export type Suggestion = { kind: "rule" | "agent_fix"; applies_to: string[]; why: string; said: string; topic?: string; agent?: string; changes?: { file: string; before: string; after: string }[] };
+export type Suggestion = { kind: "rule" | "agent_fix"; applies_to: string[]; why: string; said: string; topic?: string; agent?: string; /** The bot that has to make the change, when it isn't the one running the agent. */ by?: string; changes?: { file: string; before: string; after: string }[] };
 /** The person, post or role an item is about, so it can be judged without opening anything else. */
 export type About = {
   person: string; role: string; company: string; profile: string; url: string;
@@ -183,7 +186,7 @@ export function scan(files: Map<string, string>, bots: Bot[], fallback: string, 
     agents.push({
       // instructions.md is enough on its own. Its bot: and schedule: lines win, and the README table fills in what it leaves out.
       name, bot: bots.find((b) => [b.id, b.name.toLowerCase()].includes((meta.bot ?? "").toLowerCase()))?.id ?? whichBot(bots, fallback, row.channel ?? "", meta.status ?? ""), description: row["what it does"] || meta.description || "",
-      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length, home: path, flow: flow(meta, body, repo), picks: PICKS.test([body, ...more].join("\n")),
+      runs: meta.schedule || row.runs || "", draft: /^draft/i.test(meta.status ?? ""), words: words(body), reads: r, missing, queue: open.length, home: path, flow: flow(meta, body, repo), needs: needsOf(body), botFiles: [...files.keys()].flatMap((p) => p.match(new RegExp(`^${escape(folder)}/bots/([\\w-]+)\\.md$`))?.[1] ?? []), picks: PICKS.test([body, ...more].join("\n")),
     });
   }
   return { agents, queue: urgentFirst(queue) };

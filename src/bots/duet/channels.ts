@@ -1,4 +1,4 @@
-import { KEPT, PREFERENCE, TASKS, TALK } from "../shared.ts";
+import { JOBS, KEPT, PREFERENCE, REPORT, TASKS, TALK } from "../shared.ts";
 
 /**
  * Duet has one listener, its main channel, Everything. It passes each request to the channel that does the work, the
@@ -29,7 +29,7 @@ After each approve, skip, manual or revise, record it in the channel's live sour
 
 - instruction: "note" is the owner's own words. Do exactly what it says and nothing more. "listed" is the numbered list the owner was looking at, so "1-3" means those three items. If it approves listed items as they are, treat each one as an approve with that item's text and subject. If it isn't clear which items, which schedule or what to do, do none of it. Report waiting and ask one short question.
 
-"changes" are adjustments to a channel's own schedules. pause or resume switches the schedule off or on, run runs it once now, and adjust changes its time as "detail" says. If "detail" asks for different work instead of a different time, report failed and say which file in my-agents to change. Report each one with log_run and its "id".
+"changes" are adjustments to a channel's own schedules. pause or resume switches the schedule off or on, run runs it once now, and adjust changes its time as "detail" says. stop means the owner gave that agent to another bot, or its schedule to Control Center: do exactly what "detail" says. If "detail" asks for different work instead of a different time, report failed and say which file in my-agents to change. Report each one with log_run and its "id".
 
 Whenever a schedule changed, also call save_routines with only that schedule and partial set to true, so the app shows it.
 
@@ -52,8 +52,13 @@ export const HOW_HUB = `You are the dispatcher. Don't do the work yourself when 
 1. Sort what is below by "channel". For an instruction with no channel, work out which one it is about. If you can't tell, report it as waiting and ask.
 2. Pass each channel its own items in one message, word for word: every field, the ids, and everything under "Rules" below. Never reword, shorten, merge or add to them.
 3. The channel does the work and reports each item with log_run. You don't report items you passed on.
-4. If a channel can't be reached, do the item here from that agent's folder in njauyeung/my-agents, following the same rules. If you can't read what it needs, report it as failed and say why. Never do an item both here and there.
-5. Call wait_for_work again with channel "${HUB}" as soon as everything is passed on. Don't wait for the channels to finish.
+4. If a channel can't be reached, or that agent never had one, do the item in a fresh thread here, from that agent's folder in njauyeung/my-agents, following the same rules. Don't make a channel for it. If you can't read what it needs, report it as failed and say why. Never do an item both here and there.
+5. Call wait_for_work again with channel "${HUB}" as soon as everything is passed on. Don't wait for the channels or threads to finish.
+
+"jobs" are yours, not a channel's. Start a new thread here for each one, because a thread can open the repos, and hand it the job word for word. It reports with log_run and the job's id, and you don't.
+${JOBS} "known_problems" lists what broke in this job before, so avoid repeating it. ${REPORT}
+
+A change called "ready" or "logins" is for you too. Do what its "detail" says in a fresh thread.
 
 An item with decision "test" or with a "suggestion" is for you, not a channel. So is a "message" with no "channel": answer it yourself, and pass it on only if it is meant for a channel.
 

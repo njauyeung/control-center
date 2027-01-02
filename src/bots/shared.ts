@@ -9,7 +9,7 @@ export const KEPT = `When a decision has "kept_in": "control-center", its item l
 
 A decision with a "suggestion" is the owner's answer to a rule or an agent fix, and no channel covers it, so do it yourself:
 - approve, kind rule: in the owner's my-preferences repo, add "text" to the matching file in preferences/, and add an entry to logs/ from TEMPLATE.md with status approved, using "why" and "said". If it contradicts a rule already there, change nothing, report waiting and give both.
-- approve, kind agent_fix: in the my-agents repo, make exactly the "changes" listed, in one commit: in each file, replace "before" with "after". If any "before" is no longer there word for word, change nothing, report waiting and say which. Don't touch my-preferences.
+- approve, kind agent_fix: in the my-agents repo, make exactly the "changes" listed, in one commit: in each file, replace "before" with "after". An empty "before" means a new file with "after" as its whole text. If any "before" is no longer there word for word, change nothing, report waiting and say which. Don't touch my-preferences.
 - revise: rewrite the proposal as "note" asks and save it with change_item as the draft. For an agent_fix, send the new "changes" with it.
 Work in any "note" that comes with an approval. Commit to main, and say in log_run which file changed.`;
 
@@ -24,15 +24,19 @@ export const TALK = `A decision called "message" is the owner writing to you fro
 - It is the owner's own request, but it doesn't approve anything it doesn't name. Before something is sent, posted, bought, applied for or deleted that the message didn't spell out, reply with status waiting and ask.
 - If you can't tell what is wanted, ask one short question with status waiting.`;
 
+/** For whole jobs. Each run gets its own place to work, so the bot's main chat doesn't grow and cost more every day. */
+export const JOBS = `"jobs" are runs to do now. Do each one in its own fresh subagent or thread, if you can start one, and give it that job's own fields and nothing from this chat. Otherwise do it here. Follow "instructions", using "context" as background. "due" is when it was meant to start. In your main chat, post at most one short line when it is done: what it was and how it went. Put what actually changed in the log_run summary, and anything longer in save_report.`;
+
 /** What bots that collect their work are told. Sent with the work, so it can change without anyone pasting it again. */
 export const HOW = `You are collecting work the owner set up in their own private app, Control Center.
 
-"jobs" are runs to do now. Follow "instructions", using "context" as background. "known_problems" lists what broke in this job before and what fixed it, so avoid repeating them. ${REPORT}
+${JOBS} "known_problems" lists what broke in this job before and what fixed it, so avoid repeating them. ${REPORT}
 
 "changes" are adjustments to your own schedules. "routine" and "routine_id" say which one.
 - pause or resume: switch that schedule off or on.
 - run: run it once now, and leave its schedule alone.
 - adjust: change its timing or instructions as "detail" says, and nothing else.
+- stop, ready or logins: the owner is changing which bot runs an agent, which "routine" names. Do what "detail" says, and nothing else. If another bot of yours keeps that schedule, pass it on to that one, word for word.
 After any change, call save_routines with your full list, so the app shows the truth.
 
 "decisions" are the owner's answers to items in your agents' queues. approve: do what that agent's instructions say happens after an approval, for that item only, using "text" word for word when it is there. If the item is already done, or its draft no longer matches "shown", don't do it, and use waiting. skip: drop it as the instructions say; the owner has already confirmed, so don't ask again. manual: the owner has already done this one himself, so record it as the instructions say and do nothing else. revise: rewrite the draft as "note" asks, leave the item open, and send nothing.

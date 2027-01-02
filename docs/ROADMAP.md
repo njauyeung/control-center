@@ -8,7 +8,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [ ] **0.6 One adapter per bot.** The folders are in `src/bots/`, each with its own plan and checklist. Claude is built, and so is the shared side: collecting work, changing schedules and moving a job between bots by hand. Each bot now finishes its own folder with `src/bots/BUILD.md`.
 - [x] **0.7 Decisions flow back.** Approve, edit, skip or ask for changes in the queue, or write an instruction, and Duet wakes and passes it to the right channel. Prove it on real channels: contact-pipeline first, email last.
 - [x] **0.11 Reports.** Bots save whole briefings, to read in one place. Agents and memory moved into Settings.
-- [ ] **0.8 Switch bots.** See the plan below.
+- [x] **0.8 Switch bots.** Shipped in 0.23: pick who runs each agent and when. The new bot shows it is ready before the old one stops.
 - [x] **0.9 Flow map.** Draws trigger, reads, approval and output for each agent from its Connections table. Steps the owner adds join agents and can become jobs.
 - [x] **0.13 Two queues.** Work for the owner and work between bots are shown apart, with a log for each.
 - [x] **0.14 Every document on the map.** Each workflow shows what starts it, every app and document it reads, approvals and results.

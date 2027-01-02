@@ -16,7 +16,7 @@ const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHin
 export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task"] as const;
 /** For bots that can't reach the owner's OneDrive themselves. */
 export const ONEDRIVE = ["onedrive_list", "onedrive_search", "onedrive_read", "onedrive_write", "onedrive_make_folder", "onedrive_move"] as const;
-export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
@@ -152,6 +152,16 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       })).min(1),
     }),
   }, async (a) => text(await center.saveRoutines(bot === "claude" ? a.routines : a.routines.map((r) => ({ ...r, bot })), a.reporter.trim(), a.partial))),
+
+  report_access: ({ server, center, bot }) => server.registerTool("report_access", {
+    title: "Report what you can reach", annotations: write,
+    description: "Answer a \"ready\" or \"logins\" request from Control Center: which apps you can open with the owner's sign-in, and whether you could run that agent. Only list what you have checked.",
+    inputSchema: z.object({
+      id: z.string().default("").describe("The id that came with the request"), logins: z.array(z.object({ app: z.string().describe("The name the request used, such as GitHub or X"), can: z.enum(["read", "write"]).describe("write only if you could also change things there") })).default([]),
+      ready: z.boolean().default(false).describe("For a ready request: true only if you could do the whole job now"), missing: z.array(z.string()).default([]).describe("Each login or tool you don't have"), note: z.string().default("").describe("One short sentence, if something needs explaining"),
+      bot_file: z.string().optional().describe("The whole text of bots/<you>.md, only if you had to write one"), bot: z.enum(["claude", "duet"]).optional().describe("Only without an id, for Claude Duet to say who it is"),
+    }),
+  }, async (a) => text(await center.reportAccess(bot, a))),
 
   onedrive_list: ({ server, center, bot }) => server.registerTool("onedrive_list", {
     title: "List a OneDrive folder", annotations: read,

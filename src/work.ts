@@ -55,6 +55,7 @@ function expiry(kind: string, wanted: unknown, limits: Limits): string {
 export function rag(d: Row, agent: string, added: string, limits: Limits): [string, string] {
   const t = limits.thresholds_days[agent] ?? limits.thresholds_days.default, age = Math.round((Date.parse(today()) - Date.parse(added)) / 864e5) || 0, span = `open ${age} day${age === 1 ? "" : "s"}`;
   if (d.blocked) return ["red", d.blocked];
+  if (d.urgent) return ["red", [d.urgent, span].join("; ")];
   if (age >= t.red) return ["red", [span, d.check].filter(Boolean).join("; ")];
   if (d.check) return ["amber", `${d.check}; ${span}`];
   return [age >= t.amber ? "amber" : "green", span];
@@ -71,6 +72,11 @@ export function checkChanges(list: unknown, folder: string, files: Map<string, s
     const file = str(c?.file, 300), before = typeof c?.before === "string" ? c.before : "", after = typeof c?.after === "string" ? c.after : "";
     if (!file.startsWith(folder) || file.includes("..")) throw new Refused(`${file || "A change"} is outside ${folder}. An agent_fix only changes that agent's own files. If a shared file is wrong, send a rule instead. Nothing was added.`);
     const text = files.get(file);
+    // The one kind of file that may be new: how another bot does this agent's work.
+    if (text === undefined && !before && after.trim() && /^bots\/[\w-]+\.md$/.test(file.slice(folder.length)) && after.length <= 12_000) {
+      if (scrub(after) !== after) throw new Refused("Leave email addresses out of the file. Nothing was added.");
+      return { file, before: "", after };
+    }
     if (!text) throw new Refused(`${file} isn't in the repo, or can't be read. Nothing was added.`);
     if (!before.trim() || before === after || before.length + after.length > 12_000) throw new Refused("Each change needs the exact text it replaces, and something different after it. To add a line, quote the line above it in both. Nothing was added.");
     const found = text.split(before).length - 1;
@@ -174,6 +180,14 @@ export class Work {
     const suggestion = { kind: fix ? "agent_fix" : "rule", applies_to: about, why, said, ...(fix ? { agent: named[0], changes: check(named[0]) } : { topic: slug(str(v.topic, 80)) }) };
     this.put("you", agent, id, ref, scrub({ schema: 1, agent, sent_by: sentBy, title, action: fix ? `Change how ${named[0]} works` : "Make this a rule for every bot", draft: proposal, source: { system: "control-center", ref }, details: { suggestion } }), today(), expiry(agent, v.expires, limits));
     return { kind: suggestion.kind, id, already: false };
+  }
+
+  /** How a bot will do an agent's work, written while it gets ready to take that agent over. Urgent, because the switch waits for it. */
+  guide(sentBy: string, agent: string, move: string, change: Change, why: string): string {
+    const id = this.newId("you", FIXES, `${agent} on ${sentBy}`);
+    this.put("you", FIXES, id, `switch:${move}`, scrub({ schema: 1, agent: FIXES, sent_by: sentBy, title: `How ${sentBy} runs ${agent}`, urgent: "The switch is waiting for this", action: `Add ${change.file}`, draft: `Adds ${change.file}. Only ${sentBy} reads it. The agent's own instructions stay as they are.`,
+      source: { system: "control-center", ref: `switch:${move}` }, details: { suggestion: { kind: "agent_fix", applies_to: [agent], agent, why, said: "", by: sentBy, changes: [change] } } }), today(), "");
+    return id;
   }
 
   items(limits: Limits, agent = ""): Item[] {

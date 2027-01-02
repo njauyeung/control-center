@@ -26,7 +26,7 @@ Work is only taken when the channel checks in, so nothing is lost while it isn't
 - It needs a connection that supports MCP tasks. One developer saw Duet sometimes connect without it. Then `wait_for_work` says so once and asks it to stop, and Settings shows "Can't listen yet".
 - If a channel goes quiet for 20 minutes, the owner is told at the next half-hour check.
 - Morning brief and Check-ins (Heartbeat) are built into Duet. Only the owner can switch them, on claude.ai/messages, under Settings, Notifications.
-- It can't be given whole jobs yet.
+- Whole jobs go to Everything, which starts a fresh thread for each. Tested with a stand-in, not yet on the real Duet.
 
 ## Find out
 - Can Everything pass a message or task to another channel by itself, or does it ask first?

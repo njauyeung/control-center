@@ -71,3 +71,10 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 ## Add a bot
 
 To see its schedules only, use **Settings, Add another bot**, then have it call `save_routines` through the connector. To run jobs on it, give it a folder. See `src/bots/README.md`.
+
+## Who runs which agent
+An agent's bot and schedule start out as its `instructions.md` says. Once the owner picks them on the Schedules page, this app's jobs with origin `agent:<name>` decide, and `agents()` in `center.ts` applies that everywhere.
+
+A switch goes one way: `checking` (the new bot gets "ready"), `notes` (only if it wrote `bots/<bot>.md`, which the owner approves), `stopping` (the old bot gets "stop"), `done`. The old bot keeps the work until then, and a step with nothing to send is skipped. Answers still waiting move to the new bot at the end; a run that has started stays where it is.
+
+The messages are in `src/switch.ts`. A file with the same name in `switching/` of the agents repo replaces one. `access` holds what each bot said it can reach, `fits` which agents it has been checked for.

@@ -14,7 +14,7 @@ export const FALLBACK_BOT = duet.id;
 /** Starts every key made in Settings, so the connector can tell it from a sign-in. */
 export const KEY_PREFIX = "cck_";
 /** What a bot added in Settings gets, since it has no folder. */
-const BASIC: ToolName[] = ["get_work", ...QUEUE, "reply", "log_run", "report_problem", "save_routines", "list_agents", "get_agent", "get_health"];
+const BASIC: ToolName[] = ["get_work", ...QUEUE, "reply", "log_run", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"];
 
 export const adapter = (id: string): Adapter | undefined => BOTS.find((b) => b.id === id);
 export const toolsFor = (bot: string): ToolName[] => adapter(bot)?.tools ?? BASIC;

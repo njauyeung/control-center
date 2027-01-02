@@ -6,6 +6,6 @@ export const claude: Adapter = {
   id: "claude", name: "Claude", home: "https://claude.ai/code/routines", starts: "now", signsInFrom: ["claude.ai", "claude.com"],
   connect: { urlLabel: "Fire URL", keyLabel: "Token", check: checkLink },
   // wait_for_work is here for Duet, which shares this sign-in.
-  tools: ["save_job", "wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "list_agents", "get_agent", "get_health"],
+  tools: ["save_job", "wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
   setup: {},
 };
