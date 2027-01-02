@@ -343,6 +343,10 @@ export class Center extends DurableObject<Env> {
       if (last?.status === "missed") out.push({ level: "look", title: `${x.name} missed its last run`, detail: "This app was unreachable when it was due. Run it now if you still need it." });
     }
     // The same agent switched on in two places. Its own bot is the one the agents repo or the owner picked.
+    // One bot with two schedules for the same thing. It may be meant, such as a morning and an evening run, so it is only worth a look.
+    const twice = new Map<string, string[]>();
+    for (const r of outside.filter((x) => x.enabled && x.agent)) { const k = [r.agent, r.slot, r.bot].join("\n"); twice.set(k, [...(twice.get(k) ?? []), r.name]); }
+    for (const [k, names] of twice) if (names.length > 1) { const [agent, , bot] = k.split("\n"); out.push({ level: "look", title: `${agent} has ${names.length} schedules on in ${this.bots().find((b) => b.id === bot)?.name ?? bot}`, detail: `${names.join(", ")}. If they do the same work, switch the extra ones off there.` }); }
     const stopped = new Set(this.moves().filter((m) => m.status === "done").flatMap((m) => m.stopped));
     for (const r of outside.filter((x) => x.enabled && x.agent && !stopped.has(x.id))) {
       const a = s.agents.find((x) => x.name === r.agent), who = (id: string) => this.bots().find((b) => b.id === id)?.name ?? id;

@@ -187,6 +187,14 @@ test("a Claude task that was renamed and moved to another bot is not shown again
   await save(false); assert.deepEqual(await names(), []);
 });
 
+test("one bot with two schedules for the same job is pointed out", async () => {
+  const look = async () => (await state()).findings.filter((f: any) => /schedules on in/.test(f.title)).map((f: any) => f.title);
+  await use(claude, "save_routines", { routines: [{ id: "trig_a", name: "Ideas_Scan", bot: "claude", enabled: true }, { id: "trig_b", name: "ideas scan", bot: "claude", enabled: true }] });
+  assert.deepEqual(await look(), ["ideas has 2 schedules on in Claude"]);
+  await use(claude, "save_routines", { routines: [{ id: "trig_a", name: "Ideas_Scan", bot: "claude", enabled: false }, { id: "trig_b", name: "ideas scan", bot: "claude", enabled: false }] });
+  assert.deepEqual(await look(), []);
+});
+
 test("one agent's answers can be sent without the rest", async () => {
   await use(grok, "add_to_queue", { agent: "ideas", items: [{ title: "First", action: "Use it", ref: "s1" }] });
   await use(grok, "add_to_queue", { agent: "posts", items: [{ title: "Second", action: "Use it", ref: "s2" }] });
