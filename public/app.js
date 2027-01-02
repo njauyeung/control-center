@@ -811,17 +811,17 @@ const ago = (t) => { const ms = Date.now() - Date.parse(t); return ms < 6e4 ? "j
 /** The countdown, kept current by the clock below without drawing the page again. */
 const untilReset = (t) => { const ms = Date.parse(t) - Date.now(); return ms > 0 ? `Resets in ${span(ms)}` : "Reset since, refresh to see"; };
 setInterval(() => { for (const e of document.querySelectorAll("[data-resets]")) e.textContent = untilReset(e.dataset.resets); }, 30_000);
-/** One limit: what is left, a bar and the countdown. */
+/** One limit: what is left, a bar that fills as it is used, and the countdown. */
 function limit(m, label = m.label) {
   const over = m.resets && Date.parse(m.resets) <= Date.now(), left = 100 - m.used;
   return [el("span", { class: "lim-t s" }, el("span", { class: "m" }, label), el("strong", { class: "num" }, over ? "–" : `${left}% left`)),
-    el("span", { class: "meter" + (over ? "" : left <= 10 ? " red" : left <= 30 ? " amber" : ""), role: "img", "aria-label": over ? "Not known since it reset" : `${left}% left` }, el("i", { style: `width:${over ? 0 : left}%` })),
+    el("span", { class: "meter", role: "img", "aria-label": over ? "Not known since it reset" : `${m.used}% used` }, el("i", { style: `width:${over ? 0 : m.used}%` })),
     el("span", { class: "s m lim-r", ...(m.resets && { "data-resets": m.resets, title: when(m.resets) }) }, m.resets ? untilReset(m.resets) : m.detail)];
 }
 /** The card shows the weekly limit, or the one that resets last. Every limit is in Settings. */
 function cardUsage(id) {
   const u = reading(id), m = [...(u?.meters ?? [])].sort((a, b) => /week/i.test(b.label) - /week/i.test(a.label) || (b.resets || "").localeCompare(a.resets || ""))[0], asking = S.usage.asking.includes(S.usage.from[id]);
-  const at = m ? limit(m, "Usage") : [el("span", { class: "lim-t s" }, el("span", { class: "m" }, "Usage"), el("span", { class: "m" }, "–")), el("span", { class: "meter" }), el("span", { class: "s m lim-r", title: u?.problem ?? "" }, u?.problem || "Not read yet")];
+  const at = m ? limit(m, "Usage") : [el("span", { class: "lim-t s" }, el("span", { class: "m" }, "Usage"), el("span", { class: "m" }, "–")), el("span", { class: "meter" }), el("span", { class: "s m lim-r", title: u?.problem ?? "" }, u?.problem ? "Can’t see its usage" : "Not read yet")];
   if (asking) at[2] = el("span", { class: "s m lim-r" }, "Asking now");
   return el("span", { class: "lim on-card" }, at);
 }
