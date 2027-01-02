@@ -630,7 +630,7 @@ function pieces() {
     put("bots", { title: t.title, agent: t.to, bot: t.startedBy || to?.bot || "", from: t.from, task: t, tone: stuck ? "red" : t.started ? "green" : hours > 72 ? "amber" : "", at: t.started || t.added, note: t.started ? (stuck ? "Started, and nothing heard since" : `${name(t.startedBy)} is doing it`) : stuck ? `${t.to} can’t pick up work from other bots yet` : hours > 72 ? "Nobody has picked it up in 3 days" : "Waiting to be picked up" });
   }
   for (const m of S.moves.filter((x) => x.status !== "done")) put(m.status === "notes" ? "you" : "bots", { title: `Move ${m.agent} to ${name(m.to)}`, agent: m.agent, bot: m.status === "checking" ? m.to : m.from, move: m, tone: ["blocked", "notes"].includes(m.status) ? "red" : "amber", at: m.at, note: m.note || { checking: `${name(m.to)} is getting ready`, notes: "Approve its instructions", stopping: `Waiting for ${name(m.from)} to stop` }[m.status] });
-  for (const r of S.jobRuns.filter((x) => x.job && !/^(ask|fix):|^usage$/.test(x.job))) {
+  for (const r of S.jobRuns.filter((x) => x.job && !/^(ask|fix):/.test(x.job))) {
     const a = S.jobs.find((j) => j.id === r.job), live = ["started", "queued"].includes(r.status), once = a?.origin === "once", x = { title: r.name, agent: once ? "One-off task" : (a && agentOf(a)?.name) || r.name, bot: r.bot || "claude", run: r, job: once && a, at: r.at };
     if (live) put("bots", { ...x, tone: r.status === "started" ? "green" : "", note: r.status === "started" ? "Running now" : `Waiting for ${name(r.bot)}` });
     else if (once && Date.parse(r.at) > old) put("done", { ...x, tone: RUN[r.status]?.[0] ?? "", closed: { result: r.summary }, note: `${RUN[r.status]?.[1] ?? r.status}, ${day(r.at)}` });
@@ -759,22 +759,26 @@ const reading = (id) => S.usage.readings.find((u) => u.bot === id);
 const span = (ms) => { const m = Math.max(1, Math.ceil(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`; };
 const ago = (t) => { const ms = Date.now() - Date.parse(t); return ms < 6e4 ? "just now" : `${span(ms)} ago`; };
 /** The countdown, kept current by the clock below without drawing the page again. */
-const untilReset = (t) => { const ms = Date.parse(t) - Date.now(); return ms > 0 ? `Resets in ${span(ms)}` : "Has reset since. Refresh usage"; };
+const untilReset = (t) => { const ms = Date.parse(t) - Date.now(); return ms > 0 ? `Resets in ${span(ms)}` : "Reset since, refresh to see"; };
 setInterval(() => { for (const e of document.querySelectorAll("[data-resets]")) e.textContent = untilReset(e.dataset.resets); }, 30_000);
-/** How much of each plan is left, and when it starts over. */
-function usage() {
-  const { asking, readings } = S.usage, newest = readings.map((u) => u.at).filter(Boolean).sort().at(-1), ids = S.bots.filter((b) => S.usage.pages.includes(b.id) || reading(b.id)).map((b) => b.id);
-  const limit = (m) => { const over = m.resets && Date.parse(m.resets) <= Date.now(), left = 100 - m.used;
-    return el("div", { class: "lim" }, el("div", { class: "top" }, el("span", {}, m.label), el("strong", { class: "num" }, over ? "–" : `${left}% left`)),
-      el("span", { class: "meter" + (over ? "" : left <= 10 ? " red" : left <= 30 ? " amber" : ""), role: "img", "aria-label": over ? "Not known since it reset" : `${left}% left` }, el("i", { style: `width:${over ? 0 : left}%` })),
-      m.resets && el("span", { class: "s m", "data-resets": m.resets, title: when(m.resets) }, untilReset(m.resets)), m.detail && el("span", { class: "s m" }, m.detail)); };
-  return el("section", { class: "stage", id: "usage" }, el("div", { class: "stage-h" }, el("div", {}, el("h2", {}, "Usage left"), el("p", { class: "s m" }, asking ? "Claude is reading each bot’s usage page. This takes a minute or two." : newest ? `Checked ${ago(newest)}` : "Not checked yet. Keep Chrome open on your computer, then refresh.")),
-    el("button", { class: "btn", type: "button", disabled: asking, title: "Starts one short Claude run", onclick: change("usage", {}, "Claude is checking") }, asking ? "Checking" : "Refresh usage")),
-    el("div", { class: "lims" }, ids.map((id) => { const u = reading(id); return el("div", { class: "plan2" }, el("div", { class: "who2" }, face(id, BOT), el("strong", {}, name(id))), u?.meters.map(limit), u?.problem ? el("p", { class: "s note" }, u.problem, u.at && `. Last read ${ago(u.at)}`) : !u && el("p", { class: "s m" }, "No reading yet"), u?.at && !u.problem && newest && Date.parse(newest) - Date.parse(u.at) > 6e5 && el("p", { class: "s m" }, `Read ${ago(u.at)}`)); })));
+/** One limit: what is left, a bar and the countdown. */
+function limit(m, label = m.label) {
+  const over = m.resets && Date.parse(m.resets) <= Date.now(), left = 100 - m.used;
+  return [el("span", { class: "lim-t s" }, el("span", { class: "m" }, label), el("strong", { class: "num" }, over ? "–" : `${left}% left`)),
+    el("span", { class: "meter" + (over ? "" : left <= 10 ? " red" : left <= 30 ? " amber" : ""), role: "img", "aria-label": over ? "Not known since it reset" : `${left}% left` }, el("i", { style: `width:${over ? 0 : left}%` })),
+    el("span", { class: "s m lim-r", ...(m.resets && { "data-resets": m.resets, title: when(m.resets) }) }, m.resets ? untilReset(m.resets) : m.detail)];
 }
+/** The card shows one limit, the one that resets last. That is the week, or a credit that covers it. */
+function cardUsage(id) {
+  const m = [...(reading(id)?.meters ?? [])].sort((a, b) => (b.resets || "").localeCompare(a.resets || ""))[0];
+  return el("span", { class: "lim on-card" }, m ? limit(m, /week/i.test(m.label) ? "This week" : /credit/i.test(m.label) ? "Credit" : m.label) : [el("span", { class: "lim-t s" }, el("span", { class: "m" }, "Usage"), el("span", { class: "m" }, "–")), el("span", { class: "meter" }), el("span", { class: "s m lim-r" }, S.usage.notes[id] ?? "Not read yet")]);
+}
+const usageAt = () => S.usage.readings.map((u) => u.at).filter(Boolean).sort().at(-1);
+const usageButton = () => el("button", { class: "btn", type: "button", disabled: S.usage.asking, onclick: change("usage", {}, "Checking usage") }, S.usage.asking ? "Checking" : "Refresh usage");
+const usageLine = () => el("div", { class: "use-bar" }, el("span", { class: "s m" }, S.usage.asking ? "Checking usage" : usageAt() ? `Usage checked ${ago(usageAt())}` : "Usage not checked yet"), usageButton());
 /** One card per bot. On a phone they are a pile: swipe to go through it, tap to open one. */
 function team(all) {
-  const cards = S.bots.map((b) => { const h = health(b, all); return el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + h.c }, dot(h.c), h.t), el("strong", {}, b.name), el("span", { class: "s m now" }, h.busy.length ? h.busy[0].title : h.wait ? `${h.wait} waiting for you` : canRun(b.id) ? "Nothing waiting" : "Connect it in Settings"), el("span", { class: "s nums2" }, el("span", { class: "m" }, `${h.open} open`), el("span", {}, h.mine.length ? `${h.pct}%` : "")), meter(h)); });
+  const cards = S.bots.map((b) => { const h = health(b, all); return el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + h.c }, dot(h.c), h.t), el("strong", {}, b.name), el("span", { class: "s m now" }, h.busy.length ? h.busy[0].title : h.wait ? `${h.wait} waiting for you` : canRun(b.id) ? "Nothing waiting" : "Connect it in Settings"), el("span", { class: "s nums2" }, el("span", { class: "m" }, `${h.open} open`), el("span", {}, h.done ? `${h.done} done` : "")), cardUsage(b.id)); });
   if (!small.matches) return el("div", { class: "team" }, cards);
   const dots = S.bots.map((b) => el("button", { type: "button", "aria-label": b.name }));
   return el("div", { class: "pilebox" }, pile("bots", cards, dots), el("div", { class: "dots2" }, dots));
@@ -860,7 +864,7 @@ const V = {
     const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "", S.repo && refresh())];
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.filter((s) => !s[1]).map(([t, ok, id]) => el("li", {}, el("span", {}, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
-    out.push(team(all), usage());
+    out.push(usageLine(), team(all));
     if (S.trouble.length) out.push(trouble());
     const names = [...new Set(all.flatMap((x) => [x.agent, x.from]).filter(Boolean))].sort(), pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { pf[k] = e.target.value; go("overview"); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: v === pf[k] }, t)));
     out.push(el("section", { class: "stage", id: "pipeline" }, el("div", { class: "stage-h" }, el("h2", {}, "Task pipeline"), el("div", { class: "bar pair" }, (pf.bot || pf.agent) && el("button", { class: "btn", type: "button", onclick: () => { Object.assign(pf, { bot: "", agent: "" }); go("overview"); } }, "Show all"), pick("bot", "All bots", S.bots.map((b) => [b.id, b.name])), pick("agent", "All agents", names.map((a) => [a, a]))), el("button", { class: "btn pri add", type: "button", onclick: taskSheet }, icon("plus"), "Add task")), pipeline(all)));
@@ -987,6 +991,10 @@ const V = {
         S.bots.map((b) => fold("bot-" + b.id, line(b.name, (([c, t]) => el("span", {}, dot(c), t))(status(b)), el("span", { class: "m s seen" }, b.seen && `Last connected ${when(b.seen)}`)),
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
         fold("add-bot", line("Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Add"))))),
+      box("usage", "Usage", "Everything each bot’s maker shows about your plan.",
+        line("Checked", usageAt() ? ago(usageAt()) : "Not yet", usageButton()),
+        S.bots.map((b) => { const u = reading(b.id); return el("div", { class: "line use" }, el("span", { class: "lab" }, b.name), el("div", { class: "val lims" }, u?.meters.map((m) => el("div", { class: "lim" }, limit(m), m.resets && m.detail && el("span", { class: "s m" }, m.detail))), !u?.meters.length && el("span", { class: "m" }, u?.problem || S.usage.notes[b.id] || "Not read yet"), u?.meters.length > 0 && u.problem && el("p", { class: "s m" }, `${u.problem}. Last read ${ago(u.at)}`))); }),
+        line("Usage helper", S.usage.seen ? `Last heard ${ago(S.usage.seen)}` : "Not set up", el("button", { class: "btn", type: "button", onclick: act(async () => { if (S.usage.key && !confirm("Make a new key? The old one stops working.")) return; const { key } = await api("usage-key", {}); await navigator.clipboard.writeText(key); await load(); }, "Copied. Paste it only into the helper") }, S.usage.key ? "New key" : "Copy key"))),
       box("repo", "Repos", "Where your agents’ instructions and tasks live. They are only ever read.",
         S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), refresh())],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
@@ -1061,7 +1069,7 @@ function go(to) {
   drawTalk();
   $("sheet")?.redraw?.();
   // While something is running, keep the page fresh, but never while you are typing.
-  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
+  if (S.usage.asking || S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {
   clearTimeout(poll); S = null; $nav.hidden = true;

@@ -16,7 +16,7 @@ const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHin
 export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task"] as const;
 /** For bots that can't reach the owner's OneDrive themselves. */
 export const ONEDRIVE = ["onedrive_list", "onedrive_search", "onedrive_read", "onedrive_write", "onedrive_make_folder", "onedrive_move"] as const;
-export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "report_usage" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
@@ -162,18 +162,6 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       bot_file: z.string().optional().describe("The whole text of bots/<you>.md, only if you had to write one"), bot: z.enum(["claude", "duet"]).optional().describe("Only without an id, for Claude Duet to say who it is"),
     }),
   }, async (a) => text(await center.reportAccess(bot, a))),
-
-  report_usage: ({ server, center, bot }) => server.registerTool("report_usage", {
-    title: "Report plan usage", annotations: write,
-    description: "Save how much of each bot's plan is used and when it resets, for Control Center's Overview. Only send numbers you just read on that bot's own usage page. Never estimate.",
-    inputSchema: z.object({
-      bots: z.array(z.object({
-        bot: z.string().describe('"claude", "duet", "grok-bot", "muse", "dots" or "chatgpt"'),
-        meters: z.array(z.object({ label: z.string().describe("The limit's name on the page, such as This week"), used_percent: z.number().describe("How much is used, 0 to 100. If the page shows what is left, subtract it from 100"), resets_at: z.string().optional().describe("With its offset, such as 2027-01-03T16:00:00-05:00"), detail: z.string().default("").describe("Anything short worth adding, such as $315 of $500") })).default([]),
-        problem: z.string().default("").describe("Why it couldn't be read. Its last numbers are kept"),
-      })).min(1),
-    }),
-  }, async (a) => text(await center.reportUsage(bot, a.bots))),
 
   onedrive_list: ({ server, center, bot }) => server.registerTool("onedrive_list", {
     title: "List a OneDrive folder", annotations: read,

@@ -83,11 +83,13 @@ Dots signs up for one event, `work.waiting`, through the connector (MCP Events).
 
 ## Plan usage
 
-No vendor tells other apps how much of a plan is left. So **Refresh usage** starts one Claude run, which opens each bot's usage page in the owner's own Chrome and sends what it reads with `report_usage`. The page's address is `usage` in that bot's folder.
+No maker lets another server ask how much of a plan is left. They tell their own signed-in apps. So a small helper, on a computer where those apps are signed in, asks them and sends this app the percentages.
 
-- It runs only when the owner presses the button, because it uses some of the plan itself. One run reads every page, so no other bot is woken.
-- It needs Chrome open, with the Claude extension, and signed in to each site. A page that can't be read keeps its last numbers and says why.
-- The countdown runs in the page. Once a limit has reset, its old number is hidden until the next reading.
+- **Refresh usage** only leaves word. The helper polls `GET /usage` with its own key, sees `{"wanted": true}`, and answers with `POST /usage`. No bot is woken and no model runs.
+- The logins stay with the helper. Copying them here would break rule 2, and some makers forbid it.
+- The helper's key can do nothing else. Numbers that can't be right are refused.
+- A bot that couldn't be read keeps its last numbers, with the reason.
+- The card shows the limit that resets last. Settings shows all of them. Once a limit has reset, its old number is hidden.
 
 ## Rules and fixes
 

@@ -2,6 +2,7 @@
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ARCHIVE, Center, type Env, type Result } from "./center.ts";
 import { botAt, botFrom, KEY_PREFIX, toolsFor } from "./bots/index.ts";
+import { USAGE } from "./usage.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -46,6 +47,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "switch-preview": return json(await c.preview(d));
     case "switch-step": return out(await c.moveStep(s("id"), s("what")));
     case "usage": return out(await c.askUsage());
+    case "usage-key": return out(await c.makeKey(USAGE));
     case "logins": return out(await c.askLogins(s("bot")));
     case "job-save": return out(await c.saveJob(d));
     case "task-add": return out(await c.addTask(d));
@@ -161,7 +163,7 @@ export default {
     const url = new URL(request.url), key = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
     if (url.pathname === "/mcp" && key.startsWith(KEY_PREFIX)) {
       const bot = await center(env).keyOwner(key);
-      return bot && bot !== ARCHIVE ? mcp(request, center(env), bot) : json({ error: "That key was replaced or removed. Make a new one in Control Center." }, 401);
+      return bot && bot !== ARCHIVE && bot !== USAGE ? mcp(request, center(env), bot) : json({ error: "That key was replaced or removed. Make a new one in Control Center." }, 401);
     }
     // The queue repo's daily run. It reads finished work, saves it, then says what it saved.
     if (url.pathname === "/archive") {
@@ -169,6 +171,13 @@ export default {
       if (request.method === "GET") return json(await center(env).archive());
       const d = await request.json<{ saved?: unknown }>().catch(() => ({ saved: null }));
       return Array.isArray(d.saved) ? json(await center(env).archived(d.saved.filter((p): p is string => typeof p === "string"))) : json({ error: "Send the paths that were saved." }, 400);
+    }
+    // The usage helper. It asks whether the owner pressed Refresh, and sends percentages. Its key can do nothing else.
+    if (url.pathname === "/usage") {
+      if (!key.startsWith(KEY_PREFIX) || (await center(env).keyOwner(key)) !== USAGE) return json({ error: "That key can't report usage. Make one in Control Center, under Settings, Usage." }, 401);
+      if (request.method === "GET") return json(await center(env).usageWanted());
+      const d = await request.json<{ bots?: unknown }>().catch(() => ({ bots: null }));
+      return Array.isArray(d.bots) && d.bots.length <= 20 ? json({ saved: await center(env).reportUsage(d.bots) }) : json({ error: "Send a list called bots." }, 400);
     }
     return provider(url.origin).fetch(request, env, ctx);
   },

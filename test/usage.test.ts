@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test, before, after } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { askUsage, Usage } from "../src/usage.ts";
-import { connect, PASSWORD, start } from "./local.ts";
+import { Usage } from "../src/usage.ts";
+import { PASSWORD, start } from "./local.ts";
 
 const fresh = () => { const db = new DatabaseSync(":memory:"); return new Usage((q, ...a) => { const s = db.prepare(q); return s.all(...(a as any[])) as any[]; }); };
 const week = (x: object = {}) => ({ label: "This week", used_percent: 74, resets_at: "2027-01-03T16:00:00-05:00", ...x });
@@ -29,41 +27,38 @@ test("numbers that can't be right are refused", () => {
   assert.equal(u.list().length, 0);
 });
 
-test("the run is told every page, to only look, and never to guess", () => {
-  const t = askUsage([{ bot: "muse", name: "Muse", page: "https://muse.test", find: "Look." }]);
-  assert.match(t, /- muse \(Muse\): https:\/\/muse\.test Look\./);
-  assert.match(t, /never sign in[\s\S]*Never guess/);
+test("junk from the helper is refused, not stored", () => {
+  const u = fresh();
+  for (const meters of ["x", [null], [5]]) assert.notEqual(u.save({ bot: "claude", meters }), "");
+  assert.equal(u.list().length, 0);
 });
 
-let app: Awaited<ReturnType<typeof start>>, claude: Client, muse: Client;
-const use = async (c: Client, args: object, name = "report_usage") => ((await c.callTool({ name, arguments: args as any })).content as any)[0].text as string;
-const join = async (key: string) => { const c = new Client({ name: "t", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } })); return c; };
+let app: Awaited<ReturnType<typeof start>>;
 const state = async () => (await app.call("state")).body;
-before(async () => {
-  app = await start(Buffer.from(""));
-  await app.call("sign-in", { password: PASSWORD });
-  claude = await join(await connect(app.url, PASSWORD));
-  muse = await join((await app.call("key", { id: "muse" })).body.key);
-});
-after(async () => { for (const c of [claude, muse]) await c?.close(); await app?.mf.dispose(); });
+const helper = async (key: string, body?: object) => { const r = await fetch(`${app.url}/usage`, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${key}` }, body: body && JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as any }; };
+before(async () => { app = await start(Buffer.from("")); await app.call("sign-in", { password: PASSWORD }); });
+after(async () => { await app?.mf.dispose(); });
 
-test("the button starts one Claude run, and its numbers reach the page", async () => {
-  assert.match((await app.call("usage", {})).body.error, /Settings/);
-  await app.call("runner", { url: "https://api.anthropic.com/v1/claude_code/routines/trig_o/fire", key: "sk-ant-oat01-one" });
-  await app.call("runner-test", {});
-  const last = () => JSON.parse(JSON.parse(app.sent.filter((x) => x.url.includes("/fire")).at(-1)!.body).text);
-  await use(claude, { agent: last().run_id, status: "ok", summary: "x\nInstructions version: 2\nRan on: Opus 5.6, Sonnet 5.6, Haiku 5.5" }, "log_run");
+test("the button leaves word, the helper answers, and no bot is started", async () => {
+  assert.match((await app.call("usage", {})).body.error, /set up first/);
+  const { key } = (await app.call("usage-key", {})).body;
+  assert.deepEqual((await helper(key)).body, { wanted: false });
   assert.equal((await app.call("usage", {})).status, 200);
-  assert.match(last().instructions, /claude\.ai\/settings\/usage[\s\S]*grok\.com[\s\S]*chatgpt\.com/);
   assert.equal((await state()).usage.asking, true);
-  const fires = app.sent.filter((x) => x.url.includes("/fire")).length;
-  assert.match((await app.call("usage", {})).body.error, /already/);
-  assert.equal(app.sent.filter((x) => x.url.includes("/fire")).length, fires);
-  const said = await use(claude, { bots: [{ bot: "claude", meters: [week()] }, { bot: "muse", problem: "Signed out" }, { bot: "nobody", problem: "x" }] });
-  assert.equal(said, "claude: saved.\nmuse: saved.\nnobody: not saved. There is no bot with that name.");
-  await use(claude, { agent: last().run_id, status: "failed", summary: "Chrome was closed" }, "log_run");
+  assert.deepEqual((await helper(key)).body, { wanted: true });
+  const sent = await helper(key, { bots: [{ bot: "claude", meters: [week()] }, { bot: "muse", problem: "Can't be read" }, { bot: "nobody", problem: "x" }, { bot: "grok-bot", meters: [week({ used_percent: 400 })] }] });
+  assert.deepEqual([sent.body.saved.claude, sent.body.saved.muse], ["saved", "saved"]);
+  assert.match(sent.body.saved.nobody + sent.body.saved["grok-bot"], /no bot.*0 to 100/);
   const s = await state();
-  assert.deepEqual([s.usage.asking, s.usage.readings.length, s.breaks.length], [false, 2, 0]);
+  assert.deepEqual([s.usage.asking, s.usage.readings.length, s.jobRuns.length], [false, 2, 0]);
+  assert.deepEqual((await helper(key)).body, { wanted: false });
+  assert.ok(!app.sent.some((x) => x.url.includes("/fire")));
 });
 
-test("bots that don't read the pages don't get the tool", async () => assert.ok(!(await muse.listTools()).tools.some((t) => t.name === "report_usage")));
+test("the helper's key opens nothing else, and no other key opens this", async () => {
+  const { key } = (await app.call("usage-key", {})).body, muse = (await app.call("key", { id: "muse" })).body.key;
+  for (const k of ["", "cck_wrong", muse]) assert.equal((await helper(k)).status, 401);
+  assert.equal((await fetch(`${app.url}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: "{}" })).status, 401);
+  assert.equal((await fetch(`${app.url}/archive`, { headers: { Authorization: `Bearer ${key}` } })).status, 401);
+  assert.equal((await helper(key, { bots: "x" })).status, 400);
+});

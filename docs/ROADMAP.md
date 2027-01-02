@@ -17,7 +17,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.21 Task queues.** One board of every piece of work by the stage it has really reached. Chat shows replies within seconds of a bot writing them.
 - [x] **0.24 One line per schedule.** Bot, how often, time, pause and run on one line, with each bot's status on top. Run takes a note for that run only.
 - [x] **0.22 OneDrive.** Bots with no OneDrive link of their own use this app's.
-- [x] **0.30 Usage.** What is left of each bot's plan, with a countdown to its reset, read when the owner asks.
+- [ ] **0.30 Usage.** What is left of each bot's plan on its card, all limits in Settings, refreshed by a button. The app's side is built. The helper that reads the numbers is next.
 - [ ] **0.12 Chains.** Start a step when everything that feeds it has finished, instead of at a set time. Only for steps the owner has turned on.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.

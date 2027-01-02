@@ -13,7 +13,7 @@ import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
 import { type Ask, OneDrive } from "./onedrive.ts";
 import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
-import { askUsage, Usage, USAGE, USAGE_WAIT } from "./usage.ts";
+import { Usage, USAGE, USAGE_AWAY, USAGE_WAIT } from "./usage.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -354,7 +354,7 @@ export class Center extends DurableObject<Env> {
       onedrive: { ...this.drive.status(), bots: BOTS.filter((b) => b.tools.some((t) => t.startsWith("onedrive_"))).map((b) => b.name) },
       moves: this.latest().filter((m) => m.status !== "cancelled").map((m) => ({ ...m, sent: this.one("select status, note, at from changes where id = ?", m.change) ?? null })), logins: this.logins(s), slots: Object.fromEntries(s.agents.filter((x) => x.home).map((x) => [x.name, slotsOf(x.runs)])),
       steps: this.steps(jobs), chat: this.chat.list(), reach: this.reach(),
-      usage: { readings: this.usage.list(), asking: this.readingUsage(), pages: BOTS.filter((b) => b.usage).map((b) => b.id) },
+      usage: this.usageState(),
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
       tasks: this.tasks(), decided: [...this.work.closed("you"), ...(q?.decided ?? [])], done: [...this.work.closed("bots"), ...(q?.done ?? [])],
       homes: this.homes(q), archived: this.get<string>("archived") ?? "", archiveKey: !!this.one("select 1 from keys where bot = ?", ARCHIVE),
@@ -876,26 +876,34 @@ export class Center extends DurableObject<Env> {
 
   // Plan usage -----------------------------------------------------------------------
 
-  private readingUsage(): boolean { return !!this.one("select 1 from job_runs where job = ? and status = 'started' and at > ?", USAGE, new Date(Date.now() - USAGE_WAIT * MINUTE).toISOString()); }
-  /** One Claude run reads every bot's usage page. Only the owner's button starts it, because the run itself uses some of the plan. */
+  /** Presses of the button wait here until the helper has answered. */
+  private usageAsked(): boolean { const at = this.get<string>("usage-asked"); return !!at && Date.now() - Date.parse(at) < USAGE_WAIT * MINUTE; }
+  private usageState() {
+    return { readings: this.usage.list(), asking: this.usageAsked(), key: !!this.one("select 1 from keys where bot = ?", USAGE), seen: this.get<string>("usage-seen") ?? "", notes: Object.fromEntries(BOTS.filter((b) => b.usage).map((b) => [b.id, b.usage])) };
+  }
+  /** Only leaves word. No bot is started and nothing is spent. */
   async askUsage(): Promise<Result<null>> {
-    return this.wrap(async () => {
-      this.ready("claude");
-      if (this.readingUsage()) throw new UserError("Claude is already checking. It takes a minute or two.");
-      const pages = BOTS.flatMap((b) => (b.usage ? [{ bot: b.id, name: b.name, ...b.usage }] : []));
-      await this.start({ id: USAGE, name: "Check usage", bot: "claude", model: "sonnet", on: false, origin: "", when: checkWhen({}), context: "", instructions: askUsage(pages) }, "you");
+    return this.wrap(() => {
+      const seen = this.get<string>("usage-seen");
+      if (!seen) throw new UserError("Nothing can read your usage yet. The usage helper has to be set up first.");
+      if (Date.now() - Date.parse(seen) > USAGE_AWAY * MINUTE) throw new UserError("The usage helper isn't answering. Check that its computer is awake.");
+      this.set("usage-asked", now());
       return null;
     });
   }
-  /** Claude reads everyone's page, so it may report for any bot. Any other bot only for itself. */
-  reportUsage(caller: string, list: Row[]): string {
-    const known = this.bots().map((b) => b.id);
-    return list.map((d) => {
-      if (!known.includes(d.bot)) return `${d.bot}: not saved. There is no bot with that name.`;
-      if (caller !== "claude" && caller !== d.bot) return `${d.bot}: not saved. You can only report your own.`;
-      const wrong = this.usage.save(d);
-      return `${d.bot}: ${wrong ? `not saved. ${wrong}` : "saved."}`;
-    }).join("\n");
+  /** What the helper polls. Writing down each visit would be a write every few seconds, so once a minute is enough. */
+  usageWanted(): { wanted: boolean } {
+    const seen = this.get<string>("usage-seen");
+    if (!seen || Date.now() - Date.parse(seen) > MINUTE) this.set("usage-seen", now());
+    return { wanted: this.usageAsked() };
+  }
+  reportUsage(list: unknown[]): Record<string, string> {
+    const known = this.bots().map((b) => b.id), said = Object.fromEntries(list.map((x) => {
+      const d = (x && typeof x === "object" ? x : {}) as Row;
+      return [String(d.bot), !known.includes(d.bot) ? "There is no bot with that name." : this.usage.save(d) || "saved"];
+    }));
+    if (Object.values(said).includes("saved")) { this.set("usage-asked", null); this.set("usage-seen", now()); }
+    return said;
   }
 
   // Work that bots collect ---------------------------------------------------------
@@ -1444,7 +1452,7 @@ export class Center extends DurableObject<Env> {
   /** Makes the key a bot signs in with when it can't use the sign-in page. Only its hash is kept. */
   async makeKey(bot: string): Promise<Result<{ key: string }>> {
     return this.wrap(async () => {
-      if (bot !== ARCHIVE && !this.one("select 1 from bots where id = ?", bot)) throw new UserError("That bot isn't set up.");
+      if (![ARCHIVE, USAGE].includes(bot) && !this.one("select 1 from bots where id = ?", bot)) throw new UserError("That bot isn't set up.");
       const key = KEY_PREFIX + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
       this.sql("insert or replace into keys values(?,?,?)", bot, await hex(key), now());
       return { key };
@@ -1527,11 +1535,6 @@ export class Center extends DurableObject<Env> {
     if (!r.job) {
       if (status === "ok") { this.sql("insert into links values(?,'','',?) on conflict(bot) do update set tested = excluded.tested", r.bot, now()); if (claude) this.set("runner-version", RUNNER_VERSION); }
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${who} is ready` : `The ${who} test failed`, summary, "settings");
-      return "Recorded.";
-    }
-    if (r.job === USAGE) {
-      // The numbers came by themselves. Only a failure is worth an alert, and it is no job's problem.
-      if (status !== "ok") await this.notify("problems", "Claude couldn't read your usage", summary || "Try again in a few minutes.", "overview");
       return "Recorded.";
     }
     if (r.job === CHAT) {
