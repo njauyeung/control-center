@@ -49,7 +49,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "job-save": return out(await c.saveJob(d));
     case "job-move": return out(await c.moveRoutine(s("id")));
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
-    case "job-run": return out(await c.runJob(s("id")));
+    case "job-run": return out(await c.runJob(s("id"), s("note")));
     case "job-remove": await c.removeJob(s("id")); return json({ ok: true });
     case "runner": return out(await c.connectLink(s("bot") || "claude", s("url"), s("key")));
     case "runner-test": return out(await c.testBot(s("bot") || "claude"));

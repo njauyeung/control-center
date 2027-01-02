@@ -102,8 +102,9 @@ test("an agent moves only after the new bot is ready and the old one has stopped
 
 test("the new bot is pointed at the agent's folder, and a later switch back sends nothing", async () => {
   const j = (await state()).jobs.find((x: any) => x.name === "Ideas scan");
-  await ok("job-run", { id: j.id });
+  await ok("job-run", { id: j.id, note: "Only Toronto" });
   const run = (await work()).jobs[0];
+  assert.equal(run.context, "For this run only, the owner says: Only Toronto");
   assert.match(run.instructions, /Run ideas, for its "Ideas scan" schedule\. Read agents\/ideas\/instructions\.md in me\/my-agents/);
   await use(muse, "log_run", { agent: run.id, status: "ok", summary: "3 ideas" });
   assert.match(await err("job-save", { id: j.id, bot: "grok-bot" }), /Use Change/);

@@ -1,3 +1,4 @@
+import { AGENT, BOT, SIGN } from "./icons.js";
 import { place, trees } from "./flow.js";
 const $ = (id) => document.getElementById(id), $main = $("main"), $nav = document.querySelector("nav");
 let S, poll, open = new Set();
@@ -55,6 +56,9 @@ const ICON = {
   shrink: '<path d="M4 10h6V4M20 10h-6V4M4 14h6v6M20 14h-6v6"/>', grow: '<path d="M4 9.500V4h5.500M20 9.500V4h-5.500M4 14.500V20h5.500M20 14.500V20h-5.500"/>', doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   heart: '<path d="M12 20S4 15 4 9.300A4.200 4.200 0 0 1 12 7a4.200 4.200 0 0 1 8 2.300C20 15 12 20 12 20z"/>', reply: '<path d="M20 11.500a7.500 7.500 0 0 1-11 6.600L4 19.500l1.400-4.600A7.500 7.500 0 1 1 20 11.500z"/>',
 };
+/** The round badge that stands for an agent or a bot. */
+const face = (k, map = AGENT, cls = "") => { const [c, p] = map[k] ?? ["gry", SIGN.any], e = el("span", { class: `face f-${c} ${cls}`, "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 16 16">${p}</svg>`; return e; };
+const sign = (k) => { const e = el("span", { class: "sign16", "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 16 16">${SIGN[k]}</svg>`; return e; };
 const icon = (k) => { const e = el("span", { class: "ic", "aria-hidden": "true" }); e.innerHTML = `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`; return e; };
 const tap = (k, label, onclick, cls = "") => el("button", { class: `ico ${cls}`, type: "button", "aria-label": label, title: label, disabled: !onclick, onclick: onclick || (() => {}) }, icon(k));
 const field = (label, props) => el("label", { class: "s" }, label, el("input", props));
@@ -92,14 +96,14 @@ function jobForm(j) {
   const f = el("form", { class: "in form", onsubmit: act(async () => {
     const v = (k) => f.elements[k].value, when = w.read();
     const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: f.elements.bot ? v("bot") : (j?.bot ?? "claude"), model: j ? j.model : v("model"), instructions: v("instructions"), context: v("context"), when });
-    open.delete("new-job"); open.delete("edit-" + id); await load();
+    $("sheet")?.close(); await load();
   }, "Saved") }, field("Name", { name: "name", value: j?.name ?? "", required: true, maxlength: "80" }),
     ready().some((b) => b.id !== "claude") && el("label", { class: "s" }, "Bot", el("select", { name: "bot" }, S.bots.filter((b) => ready().includes(b) || b.id === (j?.bot ?? "claude")).map((b) => el("option", { value: b.id, selected: b.id === (j?.bot ?? "claude") }, b.name)))),
     !j && el("label", { class: "s" }, "Model, for Claude", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t}: ${d.toLowerCase()}`)))),
     w.nodes,
     el("label", { class: "s" }, "What it should do", el("textarea", { name: "instructions", rows: "8", required: true }, j?.instructions ?? "")),
     el("label", { class: "s" }, "Extra context", el("textarea", { name: "context", rows: "4", placeholder: "Anything it should know on every run, such as what you care about right now" }, j?.context ?? "")),
-    el("div", { class: "bar" }, el("button", { class: "btn pri" }, j ? "Save" : "Add job"), j && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm(`Delete ${j.name}? Its schedule and instructions are gone for good.`)) { await api("job-remove", { id: j.id }); await load(); } }) }, "Delete")));
+    el("div", { class: "bar" }, el("button", { class: "btn pri" }, j ? "Save" : "Add job"), j && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm(`Delete ${j.name}? Its schedule and instructions are gone for good.`)) { await api("job-remove", { id: j.id }); $("sheet")?.close(); await load(); } }) }, "Delete")));
   return f;
 }
 const WAIT = () => (S.hub.state === "listening" || S.channels.some((c) => c.state === "listening") ? "Going to Duet now" : "Duet isn’t listening. It gets this when it is");
@@ -193,18 +197,6 @@ function control(r) {
     fold("adjust-" + r.id, el("h3", { class: "m" }, "Adjust"), el("form", { class: "in form", onsubmit: (e) => act(async () => { try { await api("change", { id: r.id, action: "adjust", detail: e.target.elements.detail.value }); open.delete("adjust-" + r.id); } finally { await load(); } }, `${b.name} will make the change`)(e) },
       el("label", { class: "s" }, "What should change?", el("textarea", { name: "detail", rows: "3", required: true, placeholder: "For example: run at 8 AM on weekdays, and skip companies we already contacted" })), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Send"))))];
 }
-function jobRow(j) {
-  const runs = S.jobRuns.filter((r) => r.job === j.id), last = runs[0];
-  const sum = el("div", { class: "job" + (j.on ? "" : " off") }, el("div", {}, el("h3", {}, dot(last ? RUN[last.status][0] : ""), j.name), el("p", { class: "m s" }, j.schedule), el("p", { class: "m s" }, agentOf(j) && agentOf(j).name !== j.name && `${agentOf(j).name}. `, j.on ? `Next ${when(j.next)}` : j.when.days.length || j.when.monthday ? "Paused" : "On demand", last ? `. ${RUN[last.status][1]} ${when(last.at)}` : "")));
-  const flip = el("button", { class: "sw", role: "switch", "aria-checked": String(j.on), "aria-label": `${j.name} is ${j.on ? "on" : "paused"}`, onclick: change("job-turn", { id: j.id, on: !j.on }, j.on ? `${j.name} paused` : `${j.name} is on`) });
-  const model = j.bot !== "claude" ? el("span", { class: "m s", style: "margin-top:26px" }, name(j.bot)) : el("select", { "aria-label": `Model for ${j.name}`, onchange: (e) => { const m = e.target.value; act(() => api("job-save", { id: j.id, model: m }), `Runs on ${MODEL[m][0]} from now on`)().then(load); } }, Object.entries(MODEL).map(([k, [t]]) => el("option", { value: k, selected: j.model === k }, t)));
-  return el("div", { class: "jobline" }, fold("job-" + j.id, sum, el("div", { class: "in" },
-    el("div", { class: "bar" }, el("button", { class: "btn", onclick: act(async () => { if (!confirm(`Run ${j.name} now? It counts toward your ${name(j.bot)} plan.`)) return; await api("job-run", { id: j.id }); await load(); say(j.bot === "claude" ? "Started" : `${name(j.bot)} will collect it`); }) }, "Run now")),
-    j.problems.length ? el("div", {}, el("p", { class: "s", style: "font-weight:600" }, "It is told about these on every run"), el("ul", {}, j.problems.map((p) => el("li", { class: "s" }, dot(p.state === "fix holding" ? "green" : "red"), p.what, p.fix && el("span", { class: "m" }, ` Fix: ${p.fix}`))))) : null,
-    runs.length ? el("div", {}, runs.slice(0, 5).map((r) => runRow(r, when(r.at)))) : null,
-    agentOf(j) ? el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => switchSheet(agentOf(j)) }, "Change bot or schedule")) : fold("edit-" + j.id, el("h3", { class: "m" }, "Edit"), jobForm(j)))), model, flip);
-}
-
 /** The agent a job runs, when it runs one from your agents repo. */
 const agentOf = (j) => j.origin?.startsWith("agent:") && S.agents.find((a) => a.name === j.origin.slice(6));
 const canRun = (id) => ready().some((b) => b.id === id);
@@ -218,8 +210,9 @@ function slots(a) {
   return S.slots[a.name]?.length ? S.slots[a.name].map((x) => ({ name: x.name || a.name, when: x.when, lost: !x.when })) : [{ name: a.name, when: { days: [], monthday: 0, time: "", tz: "America/Toronto" } }];
 }
 /** Pick who runs an agent and when. Nothing is sent until the button at the end. */
-function switchSheet(a, to = a.bot) {
-  const kept = S.jobs.some((j) => j.origin === "agent:" + a.name), plan = slots(a), body = el("div", { class: "switch" });
+/** `plan` is a schedule picked on the page, so it only needs confirming here. */
+function switchSheet(a, to = a.bot, plan = slots(a)) {
+  const kept = S.jobs.some((j) => j.origin === "agent:" + a.name), body = el("div", { class: "switch" });
   const pickers = plan.map((x) => whenPicker(x.when ?? undefined, plan.length > 1 || x.name !== a.name ? x.name : "When")), on = el("input", { type: "checkbox", checked: true });
   const read = () => plan.map((x, k) => ({ name: x.name, when: pickers[k].read() }));
   const bot = el("select", { "aria-label": `Bot for ${a.name}`, onchange: (e) => { to = e.target.value; draw(); } }, S.bots.map((b) => { const miss = b.id === a.bot ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === to, disabled: b.id !== a.bot && (!canRun(b.id) || miss.length > 0) }, [b.name, b.id === a.bot ? " (now)" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")} login)` : ""].join("")); }));
@@ -255,16 +248,80 @@ function moveLine(m) {
     m.status === "stopping" && m.change && [off && el("button", { class: "btn", type: "button", onclick: step("again", "Asked again") }, "Ask again"), el("button", { class: "btn", type: "button", onclick: (e) => confirm(`Move it now? If ${was}’s own schedule is still on, ${m.agent} could run twice. ${was} still gets the message to stop.`) && step("go", "Switched")(e) }, "Don’t wait")],
     el("button", { class: "btn", type: "button", onclick: step("cancel", m.status === "blocked" ? "Cleared" : "Cancelled") }, m.status === "blocked" ? "OK" : "Cancel")));
 }
-/** Every agent, with the bot that runs it. */
-function whoRuns() {
-  const all = S.agents.filter((a) => a.home).sort((a, b) => a.name.localeCompare(b.name));
-  if (!all.length) return null;
-  return panel("who", "Who runs what", "Pick another bot to move an agent. You see what is sent before anything changes.", all.map((a) => {
-    const m = S.moves.find((x) => x.agent === a.name && x.status !== "done"), kept = S.jobs.some((j) => j.origin === "agent:" + a.name);
-    return el("div", { class: "who" }, el("div", {}, el("button", { class: "jump", type: "button", onclick: () => switchSheet(a) }, a.name), el("p", { class: "m s" }, a.runs.replaceAll('"', "") || "On demand"), el("p", { class: "m s" }, kept ? "Schedule kept here" : /^on demand|^$/i.test(a.runs) ? "" : `Schedule kept by ${name(a.bot)}`)),
-      el("select", { "aria-label": `Bot that runs ${a.name}`, disabled: !!m && m.status !== "blocked", onchange: (e) => { const to = e.target.value; e.target.value = a.bot; switchSheet(a, to); } }, S.bots.map((b) => { const miss = b.id === a.bot ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === a.bot, disabled: b.id !== a.bot && (!canRun(b.id) || miss.length > 0) }, b.name + (b.id === a.bot ? "" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")})` : "")); })), m && moveLine(m));
-  }), fold("logins", cell(el("h3", { class: "m" }, "What each bot can reach")), S.bots.filter((b) => canRun(b.id)).map((b) => { const l = S.logins[b.id]; return cell(el("div", { class: "who" }, el("div", {}, el("h3", {}, b.name), el("p", { class: "m s" }, l.asking ? "Checking now" : l.asked ? `Checked ${when(l.asked)}` : "Going by what it already runs. Ask it to be sure")), el("button", { class: "btn", type: "button", disabled: l.asking, onclick: change("logins", { bot: b.id }, `Asked ${b.name}`) }, "Check")), el("ul", { class: "logins" }, Object.entries(l.apps).map(([app, c]) => el("li", {}, dot(REACH[c][0]), app, el("span", { class: "m s" }, ` ${REACH[c][1]}`))))); })));
+const EVERY = [0, 1, 2, 3, 4, 5, 6], LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const sameDays = (a, b) => a.length === b.length && a.every((d) => b.includes(d));
+/** How often something runs, in the words of the dropdown. */
+const REPEAT = [["Every day", EVERY], ["Weekdays", [1, 2, 3, 4, 5]], ["Mon, Wed, Fri", [1, 3, 5]], ["Tuesday to Saturday", [2, 3, 4, 5, 6]]];
+/**
+ * Everything that runs, once each, whoever keeps its schedule. `kept` is this app's own job. `old` is a schedule a bot
+ * still keeps. With neither, the agent only runs when you ask.
+ */
+function lines() {
+  const out = [], used = new Set(), others = [...S.routines, ...S.noted], newest = (...l) => l.filter((x) => x && typeof x.at === "string" && x.at).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const state = (on, last, when_) => last?.status === "started" || last?.status === "queued" ? "run" : !on ? (when_ ? "off" : last?.status === "failed" ? "red" : "ask") : !last ? "amber" : ["failed"].includes(last.status) ? "red" : ["missed", "silent", "waiting"].includes(last.status) ? "amber" : "green";
+  const add = (x) => out.push({ ...x, state: x.move?.status === "blocked" ? "red" : state(x.on, x.last, x.when && (x.when.days.length || x.when.monthday)) });
+  for (const a of S.agents.filter((x) => x.home)) {
+    const mine = S.jobs.filter((j) => j.origin === "agent:" + a.name), move = S.moves.find((m) => m.agent === a.name && m.status !== "done"), ran = S.runs.find((r) => r.agent === a.name);
+    const own = mine.length ? mine.map((j) => ({ title: j.name, kept: j, when: j.when, on: j.on, last: newest(S.jobRuns.find((r) => r.job === j.id), mine.length === 1 && ran) }))
+      : slots(a).map((x) => {
+        const old = others.find((r) => r.bot === a.bot && !used.has(r.id) && r.name.toLowerCase() === x.name.toLowerCase()) ?? (slots(a).length === 1 ? others.find((r) => r.bot === a.bot && !used.has(r.id) && (r.owner === a.name || r.id === "note:" + a.name)) : undefined);
+        if (old) used.add(old.id);
+        const demand = !S.slots[a.name]?.length, bad = old?.lastStatus && !["succeeded", "ok", "running"].includes(old.lastStatus);
+        return { title: x.name, old, when: x.when, words: x.lost ? old?.schedule || a.runs : "", on: !demand && old?.enabled !== false, last: newest(old?.lastRun && { at: old.lastRun, status: bad ? "failed" : "ok" }, slots(a).length === 1 && ran) };
+      });
+    own.forEach((x, k) => add({ ...x, agent: a, bot: a.bot, move, first: k === 0, many: own.length, key: `${a.name}/${x.title}` }));
+  }
+  for (const j of S.jobs.filter((x) => !x.origin?.startsWith("agent:"))) add({ title: j.name, kept: j, bot: j.bot, when: j.when, on: j.on, last: S.jobRuns.find((r) => r.job === j.id), first: true, many: 1, key: j.id });
+  for (const r of others.filter((x) => !used.has(x.id))) { const bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus); add({ title: r.name, old: r, bot: r.bot, words: r.schedule || "No schedule", on: r.enabled, last: r.lastRun ? { at: r.lastRun, status: bad ? "failed" : "ok" } : null, first: true, many: 1, key: r.id }); }
+  return out;
 }
+const STATE = { red: ["red", "Failed"], amber: ["amber", "No run reported"], green: ["green", "Ran"], run: ["new", "Running"], off: ["", "Paused"], ask: ["", "On demand"] };
+const sf = { bot: "" };
+/** Starts something now, with anything you want to add for that one run. */
+function runSheet(x) {
+  const b = name(x.bot), note = el("textarea", { rows: "5", "aria-label": "Anything to add for this run?", placeholder: "For example: only look at Toronto companies this time" }), direct = x.old && x.bot !== "claude" && steer(x.old);
+  sheet(`Run ${x.agent?.name ?? x.title}`, `${b} does it, and it counts toward your ${b} plan.`, el("label", { class: "s" }, "Anything to add for this run? You can leave it empty.", note), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: act(async () => {
+    if (x.kept) await api("job-run", { id: x.kept.id, note: note.value });
+    else if (direct) await api("change", { id: x.old.id, action: "run", detail: note.value });
+    else await api("say", { to: [x.bot], agent: x.agent?.name ?? "", text: [`Run ${x.agent?.name ?? x.title} now.`, note.value.trim()].filter(Boolean).join("\n\n") });
+    $("sheet")?.close(); await load(); say(x.bot === "claude" ? "Started" : `${b} will pick it up`);
+  }) }, "Run now"))).querySelector("textarea").focus();
+}
+/** Whether a bot that keeps its own schedule can be told to change it from here. */
+const steer = (r) => { const b = B(r.bot); if (!b || r.bot === "claude") return false; const ch = S.channels.find((c) => c.name === r.channel); return r.bot === "duet" ? !!ch && !!(S.hub.tested || ch.tested) : !!b.tested; };
+/** Everything about one line that doesn't fit on it. */
+function lineSheet(x) {
+  const j = x.kept, r = x.old, runs = j ? S.jobRuns.filter((y) => y.job === j.id) : x.agent ? S.runs.filter((y) => y.agent === x.agent.name) : [];
+  sheet(x.title, [x.agent?.name !== x.title && x.agent?.name, name(x.bot), j ? "schedule kept here" : r ? `schedule kept by ${name(x.bot)}` : "on demand"].filter(Boolean).join(", "),
+    j?.bot === "claude" && el("label", { class: "s" }, "Model", el("select", { onchange: (e) => { const m = e.target.value; act(() => api("job-save", { id: j.id, model: m }), `Runs on ${MODEL[m][0]} from now on`)().then(load); } }, Object.entries(MODEL).map(([k, [t]]) => el("option", { value: k, selected: j.model === k }, t)))),
+    runs.length > 0 && el("div", {}, el("h3", {}, "Latest runs"), el("ul", { class: "things", style: "margin-top:10px" }, runs.slice(0, 5).map((y) => el("li", {}, el("p", { class: "s" }, dot(RUN[y.status]?.[0] ?? ""), `${RUN[y.status]?.[1] ?? y.status}, ${when(y.at)}`), y.summary && el("p", { class: "s m" }, y.summary))))),
+    j?.problems.length > 0 && el("div", {}, el("h3", {}, "It is told about these on every run"), el("ul", {}, j.problems.map((p) => el("li", { class: "s" }, dot(p.state === "fix holding" ? "green" : "red"), p.what, p.fix && el("span", { class: "m" }, ` Fix: ${p.fix}`))))),
+    r?.noted && el("p", { class: "m s" }, `This comes from your agents repo. ${name(r.bot)} hasn’t reported it, so this app can’t tell whether it is on.`), r?.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`),
+    r && control(r), r?.movable && !x.agent && el("div", {}, el("p", { class: "s", style: "margin-bottom:8px" }, "Move it here to pause it, edit it or change its model from this app. It starts switched off."), el("button", { class: "btn", onclick: act(async () => { await api("job-move", { id: r.id }); $("sheet")?.close(); await load(); }, "Moved. Resume it when you’re ready.") }, "Move here")),
+    x.agent ? el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => switchSheet(x.agent) }, "Change bot or schedule")) : j && jobForm(j), web(B(x.bot)?.home) && !j && el("div", { class: "bar" }, link(B(x.bot).home, `Open ${name(x.bot)}`)));
+}
+/** One schedule on one line: how it is doing, who runs it, how often, when, and pause or run. */
+function line(x) {
+  const a = x.agent, w = x.when, j = x.kept, timed = w && (w.days.length || w.monthday), busy = !!x.move && x.move.status !== "blocked";
+  const [c, word] = STATE[x.state], last = x.last?.at ? `${x.state === "run" ? "Started" : RUN[x.last.status]?.[1] ?? "Ran"} ${when(x.last.at)}` : word;
+  // A schedule this app keeps changes at once. One a bot keeps has to move here first, so that is shown before it happens.
+  const put = (next) => { if (!j) return switchSheet(a, a.bot, slots(a).map((s) => (s.name === x.title ? { name: s.name, when: next } : s))); act(() => api("job-save", { id: j.id, name: j.name, bot: j.bot, model: j.model, instructions: j.instructions, context: j.context, when: next }), "Saved")().then(load); };
+  const more = () => (a ? switchSheet(a) : lineSheet(x)), base = w ?? { days: EVERY, monthday: 0, time: "08:00", tz: "America/Toronto" };
+  const who = x.first && el("select", { "aria-label": `Bot that runs ${a?.name ?? x.title}`, disabled: busy || (!a && !j), onchange: (e) => { const to = e.target.value; e.target.value = x.bot; if (a) switchSheet(a, to); else act(() => api("job-save", { id: j.id, name: j.name, bot: to, model: j.model, instructions: j.instructions, context: j.context, when: j.when }), `Runs on ${name(to)}`)().then(load); } },
+    S.bots.map((b) => { const miss = b.id === x.bot || !a ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === x.bot, disabled: b.id !== x.bot && (!canRun(b.id) || miss.length > 0) }, b.name + (b.id === x.bot ? "" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")})` : "")); }));
+  const plain = [...REPEAT.map(([t, d]) => [t, d]), ...LONG.map((t, d) => [t + "s", [d]])], at = timed && !w.monthday ? plain.findIndex(([, d]) => sameDays(d, w.days)) : -1, now_ = !w ? "set" : !timed ? "none" : w.monthday ? "month" : at >= 0 ? String(at) : "own", opt = ([t], k) => el("option", { value: String(k), selected: now_ === String(k) }, t);
+  const often = (a || j) ? el("select", { "aria-label": `How often ${x.title} runs`, disabled: busy, onchange: (e) => { const v = e.target.value; e.target.value = now_; if (v === "custom") return more(); put(v === "none" ? { ...base, days: [], monthday: 0, more: [] } : v === "month" ? { ...base, days: [], monthday: 1, time: base.time || "08:00" } : { ...base, days: plain[v][1], monthday: 0, time: base.time || "08:00" }); } },
+    now_ === "set" && el("option", { value: "set", selected: true, disabled: true }, "No exact time"), now_ === "own" && el("option", { value: "own", selected: true }, w.days.map((d) => DAY[d]).join(", ")), plain.slice(0, 4).map(opt), el("optgroup", { label: "Once a week" }, plain.slice(4).map((p, k) => opt(p, k + 4))), el("option", { value: "month", selected: now_ === "month" }, w?.monthday ? `Monthly, on day ${w.monthday}` : "Once a month"), el("option", { value: "none", selected: now_ === "none" }, "Only when I run it"), el("option", { value: "custom" }, "Custom…")) : el("span", { class: "s m" }, x.words);
+  const clock = !timed ? null : w.more?.length ? el("button", { class: "btn", type: "button", onclick: more, title: [w.time, ...w.more].join(", ") }, `${w.more.length + 1} times a day`) : el("input", { type: "time", value: w.time, "aria-label": `Time ${x.title} runs`, disabled: busy, onkeydown: (e) => e.key === "Enter" && e.target.blur(), onblur: (e) => { const v = e.target.value; if (v && v !== w.time) { e.target.value = w.time; put({ ...w, time: v }); } } });
+  const asked = x.old && S.changes.find((y) => y.routine === x.old.id && ["queued", "started"].includes(y.status)), flip = j ? timed && change("job-turn", { id: j.id, on: !x.on }, x.on ? `${x.title} paused` : `${x.title} is back on`) : x.old && (steer(x.old) ? change("change", { id: x.old.id, action: x.on ? "pause" : "resume" }, `${name(x.bot)} will ${x.on ? "pause" : "resume"} it`) : a && (() => switchSheet(a))) || (!j && !x.old && x.on && (() => switchSheet(a)));
+  return el("div", { class: `ln${x.many > 1 && !x.first ? " sub" : ""}${x.state === "off" ? " off" : ""}` },
+    el("button", { class: "ln-n", type: "button", onclick: () => lineSheet(x) }, x.first ? face(a?.name ?? "") : el("span", { class: "face none" }), el("span", {}, el("strong", {}, a && x.many === 1 ? a.name : x.title), el("span", { class: "s m" }, dot(c), [a && x.many > 1 && a.name, asked ? `Asked to ${asked.action}` : last, x.on && j?.next && `next ${when(j.next)}`].filter(Boolean).join(" · ")))),
+    el("div", { class: "ln-b" }, who), el("div", { class: "ln-o" }, often), el("div", { class: "ln-t" }, clock),
+    el("div", { class: "ln-a" }, flip ? el("button", { class: "ico", type: "button", "aria-label": `${x.on ? "Pause" : "Resume"} ${x.title}`, title: asked ? `Asked to ${asked.action}` : x.on ? "Pause" : "Resume", disabled: busy || !!asked, onclick: flip }, sign(x.on ? "pause" : "play")) : el("span"), el("button", { class: "btn", type: "button", "aria-label": `Run ${x.title} now`, disabled: busy || x.state === "run" || !canRun(x.bot), onclick: () => runSheet(x) }, "Run")),
+    x.first && x.move && moveLine(x.move));
+}
+/** What each bot says it can open. */
+const reachPart = () => fold("logins", cell(el("h3", { class: "m" }, "What each bot can reach")), S.bots.filter((b) => canRun(b.id)).map((b) => { const l = S.logins[b.id]; return cell(el("div", { class: "who" }, el("div", {}, el("h3", {}, b.name), el("p", { class: "m s" }, l.asking ? "Checking now" : l.asked ? `Checked ${when(l.asked)}` : "Going by what it already runs. Ask it to be sure")), el("button", { class: "btn", type: "button", disabled: l.asking, onclick: change("logins", { bot: b.id }, `Asked ${b.name}`) }, "Check")), el("ul", { class: "logins" }, Object.entries(l.apps).map(([app, c]) => el("li", {}, dot(REACH[c][0]), app, el("span", { class: "m s" }, ` ${REACH[c][1]}`))))); }));
 
 /** Opens Settings at one part. */
 const setup = (id) => { open.add(id); go("settings"); $(id)?.scrollIntoView({ behavior: "smooth" }); };
@@ -624,24 +681,15 @@ const V = {
   },
 
   schedules() {
-    const others = [...S.routines, ...S.noted];
-    const out = [head("Schedules", "Green ran last time, red failed, amber has no run reported, and grey is paused.", refresh())];
-    out.push(whoRuns());
-    out.push(panel("here", "Run by this app", "This app keeps the schedule and starts the bot.",
-      !ready().length && cell(el("p", {}, "Connect Claude before you switch a job on."), el("button", { class: "btn", style: "margin-top:12px", onclick: () => setup("bot-claude") }, "Connect Claude")),
-      S.jobs.map(jobRow), fold("new-job", cell(el("h3", { class: "m" }, S.jobs.length ? "Add a job" : "Add your first job")), jobForm())));
-    const row = (r) => {
-      const bad = r.lastStatus && !["succeeded", "ok", "running"].includes(r.lastStatus);
-      return fold("r-" + r.id, el("div", { class: "row r-s" + (r.enabled ? "" : " off") }, el("h3", {}, dot(!r.enabled ? "" : bad ? "red" : r.lastRun ? "green" : "amber"), r.name), el("span", {}, r.schedule || "No schedule"), el("span", { class: "m s" }, [r.owner, !r.enabled ? "Paused" : r.lastRun ? `${bad ? "Failed" : "Last ran"} ${when(r.lastRun)}` : "No run reported yet"].filter(Boolean).join(" · "))),
-        el("div", { class: "in" }, control(r), r.noted && el("p", { class: "m s" }, `This comes from your agents repo. ${name(r.bot)} hasn’t reported it, so this app can’t tell whether it is switched on or when it last ran.`), r.moved && el("p", {}, "This one also runs from this app now. Pause it in Claude so it doesn’t run twice."),
-          r.movable && el("div", {}, el("p", { style: "margin-bottom:8px" }, "Move it here to pause it, edit it or change its model from this app. It starts switched off."), el("button", { class: "btn pri", onclick: change("job-move", { id: r.id }, "Moved. Turn it on when you’re ready.") }, "Move here")), r.nextRun && r.enabled && el("p", { class: "m s" }, `Next run ${when(r.nextRun)}`), r.apps.length ? el("p", { class: "m s" }, `Can reach ${r.apps.join(", ")}`) : null, web(B(r.bot)?.home) && link(B(r.bot).home, `Open ${name(r.bot)}`)));
-    };
-    for (const id of new Set([...S.bots.map((b) => b.id), ...others.map((r) => r.bot)])) {
-      const mine = others.filter((r) => r.bot === id);
-      if (mine.length) out.push(panel("by-" + id, name(id), id === "claude" ? "Claude keeps these. Move one here to change it." : `${name(id)} keeps these. Changes you make are sent to it, and it reports back.`,
-        mine.map(row)));
-    }
-    return out;
+    const all = lines(), TELL = [["red", "failed"], ["amber", "no report"], ["green", "ran"], ["run", "running"], ["off", "paused"], ["ask", "on demand"]];
+    if (!all.some((x) => x.bot === sf.bot)) sf.bot = "";
+    // An agent's schedules stay together, and trouble comes first.
+    const rank = { red: 0, run: 1, amber: 2, green: 3, off: 4, ask: 5 }, groups = new Map();
+    for (const x of all.filter((y) => !sf.bot || y.bot === sf.bot)) { const k = x.agent?.name ?? x.key; groups.set(k, [...(groups.get(k) ?? []), x]); }
+    const worst = (l) => Math.min(...l.map((x) => (x.move ? 0 : rank[x.state]))), shown = [...groups].sort(([a, x], [b, y]) => worst(x) - worst(y) || a.localeCompare(b)).flatMap(([, l]) => l);
+    return [head("Schedules", "", el("div", { class: "tools" }, refresh(), el("button", { class: "btn pri plus", type: "button", "aria-label": "Add a job", title: "Add a job", onclick: () => sheet("Add a job", "This app keeps its schedule and starts the bot.", jobForm()) }, icon("plus")))),
+      el("div", { class: "rag" }, S.bots.filter((b) => all.some((x) => x.bot === b.id) || canRun(b.id)).map((b) => { const mine = all.filter((x) => x.bot === b.id); return el("button", { type: "button", "aria-pressed": String(sf.bot === b.id), onclick: () => { sf.bot = sf.bot === b.id ? "" : b.id; go("schedules"); } }, face(b.id, BOT), el("strong", {}, b.name), el("span", { class: "s m" }, mine.length ? TELL.map(([k, t]) => [mine.filter((x) => x.state === k).length, k, t]).filter(([c]) => c).map(([c, k, t]) => el("span", {}, dot(STATE[k][0]), `${c} ${t}`)) : "Runs nothing yet")); })),
+      el("section", { class: "box wide", id: "who" }, el("div", { class: "ln ln-h s m", "aria-hidden": "true" }, ["Agent", "Run by", "Repeats", "Time, Toronto", ""].map((t) => el("span", {}, t))), shown.map(line), reachPart())];
   },
 
   queue() {
