@@ -3,7 +3,7 @@ import { QUEUE } from "../../tools.ts";
 import type { Adapter } from "../types.ts";
 
 export const muse: Adapter = {
-  id: "muse", name: "Muse", home: "https://muse.ai", starts: "check-in",
+  id: "muse", name: "Muse", home: "https://muse.ai", starts: "check-in", runs: true,
   // It connects with its own key from Settings, which already says who it is.
   signsInFrom: [],
   tools: ["get_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],

@@ -95,11 +95,10 @@ function jobForm(j) {
   const w = whenPicker(j?.when);
   const f = el("form", { class: "in form", onsubmit: act(async () => {
     const v = (k) => f.elements[k].value, when = w.read();
-    const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: f.elements.bot ? v("bot") : (j?.bot ?? "claude"), model: j ? j.model : v("model"), instructions: v("instructions"), context: v("context"), when });
+    const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: v("bot"), model: j?.model, instructions: v("instructions"), context: v("context"), when });
     $("sheet")?.close(); await load();
   }, "Saved") }, field("Name", { name: "name", value: j?.name ?? "", required: true, maxlength: "80" }),
-    ready().some((b) => b.id !== "claude") && el("label", { class: "s" }, "Bot", el("select", { name: "bot" }, S.bots.filter((b) => ready().includes(b) || b.id === (j?.bot ?? "claude")).map((b) => el("option", { value: b.id, selected: b.id === (j?.bot ?? "claude") }, b.name)))),
-    !j && el("label", { class: "s" }, "Model, for Claude", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t}: ${d.toLowerCase()}`)))),
+    el("label", { class: "s" }, "Bot", el("select", { name: "bot", required: true }, takers(j?.bot).map((b) => el("option", { value: b.id, selected: b.id === (j?.bot ?? takers().find((x) => canRun(x.id))?.id), disabled: b.id !== j?.bot && !canRun(b.id) }, b.name + (b.id === j?.bot || canRun(b.id) ? "" : " (not set up)"))))),
     w.nodes,
     el("label", { class: "s" }, "What it should do", el("textarea", { name: "instructions", rows: "8", required: true }, j?.instructions ?? "")),
     el("label", { class: "s" }, "Extra context", el("textarea", { name: "context", rows: "4", placeholder: "Anything it should know on every run, such as what you care about right now" }, j?.context ?? "")),
@@ -199,6 +198,8 @@ function control(r) {
 }
 /** The agent a job runs, when it runs one from your agents repo. */
 const agentOf = (j) => j.origin?.startsWith("agent:") && S.agents.find((a) => a.name === j.origin.slice(6));
+/** The always-on agents, and the bot that has the work now. Only these are offered for a schedule. */
+const takers = (now = "") => S.bots.filter((b) => b.runs || b.id === now);
 const canRun = (id) => ready().some((b) => b.id === id);
 const REACH = { yes: ["green", "signed in"], read: ["amber", "can only read"], no: ["red", "no login"], "?": ["", "not checked"] };
 /** What a bot is missing for an agent, going by what it has said so far. */
@@ -215,7 +216,7 @@ function switchSheet(a, to = a.bot, plan = slots(a)) {
   const kept = S.jobs.some((j) => j.origin === "agent:" + a.name), body = el("div", { class: "switch" });
   const pickers = plan.map((x) => whenPicker(x.when ?? undefined, plan.length > 1 || x.name !== a.name ? x.name : "When")), on = el("input", { type: "checkbox", checked: true });
   const read = () => plan.map((x, k) => ({ name: x.name, when: pickers[k].read() }));
-  const bot = el("select", { "aria-label": `Bot for ${a.name}`, onchange: (e) => { to = e.target.value; draw(); } }, S.bots.map((b) => { const miss = b.id === a.bot ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === to, disabled: b.id !== a.bot && (!canRun(b.id) || miss.length > 0) }, [b.name, b.id === a.bot ? " (now)" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")} login)` : ""].join("")); }));
+  const bot = el("select", { "aria-label": `Bot for ${a.name}`, onchange: (e) => { to = e.target.value; draw(); } }, takers(a.bot).map((b) => { const miss = b.id === a.bot ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === to, disabled: b.id !== a.bot && (!canRun(b.id) || miss.length > 0) }, [b.name, b.id === a.bot ? " (now)" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")} login)` : ""].join("")); }));
   const info = el("div"), sent = el("div"), go_ = el("button", { class: "btn pri", type: "button", onclick: act(async () => {
     const r = await api("switch", { agent: a.name, to, slots: read(), on: on.checked });
     $("sheet")?.close(); await load();
@@ -308,7 +309,7 @@ function line(x) {
   const put = (next) => { if (!j) return switchSheet(a, a.bot, slots(a).map((s) => (s.name === x.title ? { name: s.name, when: next } : s))); act(() => api("job-save", { id: j.id, name: j.name, bot: j.bot, model: j.model, instructions: j.instructions, context: j.context, when: next }), "Saved")().then(load); };
   const more = () => (a ? switchSheet(a) : lineSheet(x)), base = w ?? { days: EVERY, monthday: 0, time: "08:00", tz: "America/Toronto" };
   const who = x.first && el("select", { "aria-label": `Bot that runs ${a?.name ?? x.title}`, disabled: busy || (!a && !j), onchange: (e) => { const to = e.target.value; e.target.value = x.bot; if (a) switchSheet(a, to); else act(() => api("job-save", { id: j.id, name: j.name, bot: to, model: j.model, instructions: j.instructions, context: j.context, when: j.when }), `Runs on ${name(to)}`)().then(load); } },
-    S.bots.map((b) => { const miss = b.id === x.bot || !a ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === x.bot, disabled: b.id !== x.bot && (!canRun(b.id) || miss.length > 0) }, b.name + (b.id === x.bot ? "" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")})` : "")); }));
+    takers(x.bot).map((b) => { const miss = b.id === x.bot || !a ? [] : lacks(b.id, a); return el("option", { value: b.id, selected: b.id === x.bot, disabled: b.id !== x.bot && (!canRun(b.id) || miss.length > 0) }, b.name + (b.id === x.bot ? "" : !canRun(b.id) ? " (not set up)" : miss.length ? ` (no ${miss.join(", ")})` : "")); }));
   const plain = [...REPEAT.map(([t, d]) => [t, d]), ...LONG.map((t, d) => [t + "s", [d]])], at = timed && !w.monthday ? plain.findIndex(([, d]) => sameDays(d, w.days)) : -1, now_ = !w ? "set" : !timed ? "none" : w.monthday ? "month" : at >= 0 ? String(at) : "own", opt = ([t], k) => el("option", { value: String(k), selected: now_ === String(k) }, t);
   const often = (a || j) ? el("select", { "aria-label": `How often ${x.title} runs`, disabled: busy, onchange: (e) => { const v = e.target.value; e.target.value = now_; if (v === "custom") return more(); put(v === "none" ? { ...base, days: [], monthday: 0, more: [] } : v === "month" ? { ...base, days: [], monthday: 1, time: base.time || "08:00" } : { ...base, days: plain[v][1], monthday: 0, time: base.time || "08:00" }); } },
     now_ === "set" && el("option", { value: "set", selected: true, disabled: true }, "No exact time"), now_ === "own" && el("option", { value: "own", selected: true }, w.days.map((d) => DAY[d]).join(", ")), plain.slice(0, 4).map(opt), el("optgroup", { label: "Once a week" }, plain.slice(4).map((p, k) => opt(p, k + 4))), el("option", { value: "month", selected: now_ === "month" }, w?.monthday ? `Monthly, on day ${w.monthday}` : "Once a month"), el("option", { value: "none", selected: now_ === "none" }, "Only when I run it"), el("option", { value: "custom" }, "Custom…")) : el("span", { class: "s m" }, x.words);
@@ -507,7 +508,7 @@ function stepForm(s = null, from = []) {
   }, "Saved to your map") },
     el("fieldset", {}, el("legend", { class: "s" }, "Whose work does it use?"), jobs.map((j) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: picked.has(j.name), onchange: (e) => (e.target.checked ? picked.add(j.name) : picked.delete(j.name)) }), el("span", {}, j.name, el("span", { class: "m s" }, ` ${j.botName}`))))),
     field("Name", { name: "name", required: true, maxlength: "80", value: s?.name ?? "", placeholder: "For example: Monday market brief" }),
-    el("label", { class: "s" }, "Which bot does it?", el("select", { name: "bot" }, S.bots.map((b) => el("option", { value: b.id, selected: b.id === (s?.bot ?? "claude") }, b.name + (b.id !== "duet" && b.tested ? "" : " (can’t run jobs yet)"))))),
+    el("label", { class: "s" }, "Which bot does it?", el("select", { name: "bot" }, takers(s?.bot).map((b) => el("option", { value: b.id, selected: b.id === (s?.bot ?? takers().find((x) => canRun(x.id))?.id) }, b.name + (canRun(b.id) ? "" : " (can’t run jobs yet)"))))),
     el("label", { class: "s" }, "What should it do with them?", el("textarea", { name: "what", rows: "6", required: true, placeholder: "For example: combine the market outlook and the Luma events into one page I can read on Monday morning" }, s?.what ?? "")),
     el("p", { class: "m s" }, "Saving only adds it to the map. When it runs as a job, it gets the newest report from each one you picked."),
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, s ? "Save" : "Add to map")));
@@ -631,7 +632,7 @@ const talk = { to: new Set(), agent: "", low: false };
 /** How long a bot took, so a slow one shows. */
 const took = (m, d) => { const s = Math.round((Date.parse(d.at) - Date.parse(m.at)) / 1000); return !(s >= 0) ? "" : s < 90 ? ` in ${s} sec` : s < 5400 ? ` in ${Math.round(s / 60)} min` : ` in ${Math.round(s / 3600)} hr`; };
 const coarse = matchMedia("(pointer:coarse)");
-const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
+const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", dots: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
 function chat() {
   const to = talk.to, all = S.reach.filter((b) => b.can);
   for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
@@ -640,7 +641,7 @@ function chat() {
     !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to…"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
     [...S.reach].sort((a, b) => b.can - a.can).map((b) => el("option", { value: b.id, selected: b.id === one && !everyone, disabled: !b.can }, b.can ? b.name : `${b.name} (not set up)`)));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
-  const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
+  const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", dots: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
   const line = (m) => (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d, m), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
   const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line(m)), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
     : el("div", { class: "theirs" + (m.seen ? "" : " fresh") }, el("p", { class: "s" }, el("strong", {}, name(m.who)), el("span", { class: "m" }, ` · ${[m.agent, when(m.at)].filter(Boolean).join(" · ")}`)), el("div", { class: "read" }, md(m.body)));
@@ -764,6 +765,12 @@ const V = {
         step("Press Test it below, then send this. Send it again whenever you want ChatGPT to collect its work.", T.chatgpt.work), prove(b),
         step("For your files, connect OneDrive further down this page, refresh the plugin in ChatGPT, then send this.", T.chatgpt.onedrive)),
         el("p", { class: "m s" }, "ChatGPT may ask you to confirm each time it saves something. After this app gets new tools, open the plugin’s settings in ChatGPT and refresh it.")],
+      dots: (b) => { const at = mcp + b.door.slice(4); return [el("p", { class: "m s" }, "Your always-on agent in ChatGPT. It shares ChatGPT’s sign-in, so it gets its own plugin with its own address."), el("ol", { class: "steps" },
+        el("li", {}, "On a computer, open ChatGPT’s Plugins page, press the plus button, then Add custom MCP server. Name it Control Center Dots and paste this as the Server URL. Keep the plugin you have for ChatGPT.", el("pre", { style: "margin:8px 0" }, at), el("div", { class: "bar", style: "margin:8px 0" }, copy(at, "Copy address"), link(b.home, "Open Plugins"))),
+        el("li", {}, "Choose OAuth and leave any client ID or secret empty. Accept the warning, press Create as a plugin, install it, and sign in with your Control Center password."),
+        step("Send this to your dot, not in a regular chat.", T.dots.hello),
+        step("Press Test it below, then send your dot this. It checks in every hour and collects its work.", T.dots.work), prove(b)),
+        el("p", { class: "m s" }, "If the line above still says Not set up after step 3, the dot used the wrong plugin. Ask it to use Control Center Dots.")]; },
       muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };
     const C = B("claude"), c = C.linked && C, test = S.jobRuns.find((r) => !r.job && r.bot === "claude");

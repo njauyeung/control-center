@@ -1,0 +1,15 @@
+import { collect } from "../shared.ts";
+import { chatgpt } from "../chatgpt/index.ts";
+import type { Adapter } from "../types.ts";
+
+const AT = "@Control Center Dots";
+export const dots: Adapter = {
+  id: "dots", name: "Dots", home: "https://chatgpt.com/plugins", starts: "check-in", runs: true,
+  // A dot uses ChatGPT's plugins and its sign-in, so its own address is what tells the two apart.
+  signsInFrom: [], door: { path: "/mcp/dots", shares: chatgpt.id },
+  tools: chatgpt.tools,
+  setup: {
+    hello: `${AT} You are "dots" in my Control Center. Always use the Control Center Dots plugin for it, never the one called Control Center, which is for regular ChatGPT. Call list_agents and tell me how many agents I have. Then call log_run with agent "dots", status ok and the summary "Dots is connected". If you can't see log_run or aren't allowed to use it, say so plainly.`,
+    work: `${AT} Set up a recurring check-in called Control Center Dots, every hour from 7 AM to 10 PM Toronto time, with no end date. Its instructions: ${collect("dots").replace("my Control Center connector", "the Control Center Dots plugin")} Confirm the schedule, run it once now, and tell me what it returned and whether anything stopped to ask me.`,
+  },
+};

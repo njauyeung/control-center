@@ -218,7 +218,7 @@ test("a bot that checks in is tested, then collects each run once", async () => 
   await app.call("job-turn", { id, on: false });
   assert.deepEqual((await work("muse")).jobs, []);
   await app.call("job-run", { id });
-  await app.call("job-save", { id, bot: "claude" });
+  await app.call("job-save", { id, bot: "dots" });
   assert.deepEqual((await work("muse")).jobs, []);
 });
 
@@ -416,6 +416,32 @@ test("ChatGPT signs in from its own address and is told apart from Claude", asyn
     await gpt.close();
   }
   assert.ok((await state()).bots.find((b: any) => b.id === "chatgpt").seen);
+});
+
+const ok = async (path: string, body: object) => { const r = await app.call(path, body); assert.equal(r.status, 200, r.body.error); return r.body; };
+test("Dots shares ChatGPT's sign-in and is told apart by its address", async () => {
+  // Signs in from the address itself, the way ChatGPT does when a plugin is added with it.
+  const challenge = (await fetch(`${app.url}/mcp/dots`, { method: "POST", body: "{}" })).headers.get("www-authenticate")!, meta = (await (await fetch(challenge.match(/resource_metadata="([^"]+)"/)![1])).json()) as any;
+  assert.equal(meta.resource, `${app.url}/mcp`);
+  const seen = async (id: string) => (await state()).bots.find((b: any) => b.id === id).seen;
+  const at = async (path: string, back: string) => { const c = new Client({ name: "x", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(app.url + path), { requestInit: { headers: { Authorization: `Bearer ${await connect(app.url, PASSWORD, back)}` } } })); return c; };
+  const was = await seen("chatgpt"), dot = await at("/mcp/dots", "https://chatgpt.com/connector/oauth/x");
+  assert.equal(await seen("chatgpt"), was);
+  assert.ok(await seen("dots"));
+  await ok("runner-test", { bot: "dots" });
+  const gpt = await at("/mcp", "https://chatgpt.com/connector/oauth/x"), work = async (c: Client) => JSON.parse(((await c.callTool({ name: "get_work", arguments: { bot: "chatgpt" } })) as any).content[0].text).jobs.length;
+  assert.deepEqual([await work(gpt), await work(dot)], [0, 1]);
+  const other = await at("/mcp/dots", "https://www.cursor.com/agents/mcp/oauth/callback");
+  assert.equal(await work(other), 0);
+  for (const c of [dot, gpt, other]) await c.close();
+});
+
+test("schedules move only to the always-on agents", async () => {
+  assert.deepEqual((await state()).bots.filter((b: any) => b.runs).map((b: any) => b.id).sort(), ["dots", "duet", "grok-bot", "muse"]);
+  const { id } = await ok("job-save", { name: "Mover", bot: "muse", instructions: "Do it" });
+  for (const bot of ["claude", "chatgpt"]) assert.match((await app.call("job-save", { id, bot })).body.error, /doesn't take schedules. Pick Duet, Grok Bot, Muse or Dots/);
+  await ok("job-save", { id, bot: "dots" });
+  await ok("job-remove", { id });
 });
 
 test("each Grok bot reports its own list without erasing the others", async () => {

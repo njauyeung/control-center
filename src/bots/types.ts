@@ -6,6 +6,10 @@ export type Bot = { id: string; name: string; home: string };
 export type Adapter = Bot & {
   /** How work reaches it: "now" when this app can start it, "check-in" when it has to come and ask, "listens" when it keeps a call open. */
   starts: "now" | "check-in" | "listens";
+  /** True for an always-on agent, which schedules can be given to. The others stay connected, but are for building and chat. */
+  runs?: true;
+  /** Its own address, for a bot that shares another one's sign-in. Only calls signed in as that bot count as this one there. */
+  door?: { path: string; shares: string };
   /**
    * How this app reaches a bot that starts "now". `check` turns what the owner pasted into a link, or throws a
    * UserError that says what is wrong. `wake` tells the bot to call get_work. It carries no instructions, so the work

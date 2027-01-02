@@ -173,7 +173,7 @@ export class Center extends DurableObject<Env> {
     return this.sql("select b.*, s.at seen, k.bot has_key, l.url link, l.tested from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id left join links l on l.bot = b.id order by pos").map((b) => {
       const c = adapter(b.id)?.connect;
       return { id: b.id as string, name: b.name as string, home: b.home as string, seen: (b.seen ?? "") as string, hasKey: !!b.has_key, linked: !!b.link, tested: (b.tested ?? "") as string,
-        starts: adapter(b.id)?.starts ?? "check-in", connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
+        starts: adapter(b.id)?.starts ?? "check-in", runs: !!adapter(b.id)?.runs, door: adapter(b.id)?.door?.path ?? "/mcp", connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
     });
   }
   private bot(id: string): Bot {
@@ -434,6 +434,8 @@ export class Center extends DurableObject<Env> {
     if (!r) throw new UserError(`Set up ${this.bot(bot).name} in Settings first.`);
     return { url: r.url, key: r.key, tested: r.tested ?? "" };
   }
+  /** Schedules only move to always-on agents. One that Claude or ChatGPT already has stays until it is moved. */
+  private takes(bot: string) { if (!adapter(bot)?.runs) throw new UserError(`${this.bot(bot).name} doesn't take schedules. Pick ${BOTS.filter((b) => b.runs).map((b) => b.name).join(", ").replace(/, ([^,]+)$/, " or $1")}.`); }
   private ready(bot: string) {
     // Duet has no address to wake. Everything answering its test is what shows it works.
     if (bot === "duet") return this.hears(HUB);
@@ -508,6 +510,7 @@ export class Center extends DurableObject<Env> {
       if (!MODELS.includes(model)) throw new UserError("Pick Opus, Sonnet or Haiku.");
       if (this.jobs().some((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== old?.id)) throw new UserError(`There is already a job called ${name}.`);
       this.bot(bot);
+      if (old && bot !== old.bot) this.takes(bot);
       if (old?.on && bot !== old.bot) this.ready(bot);
       const j: Job = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name: short(name, 80), bot, model, instructions: instructions.slice(0, 30_000), context: String(d.context ?? old?.context ?? "").trim().slice(0, 20_000),
         when: d.when ? checkWhen(d.when) : (old?.when ?? checkWhen({})), on: old?.on ?? false, origin: old?.origin ?? String(d.origin ?? ""), ...((old?.replaces || typeof d.replaces === "string") && { replaces: old?.replaces ?? d.replaces }) };
@@ -586,7 +589,7 @@ export class Center extends DurableObject<Env> {
   private reacher(s = this.snapshot()) {
     const said = new Map(this.sql("select bot, app, can from access").map((r) => [`${r.bot}/${r.app}`, r.can as string])), seen = new Set(this.routines().flatMap((r) => r.apps.map((x) => `${r.bot}/${loginName(x)}`)));
     for (const a of s.agents) if (a.home && !a.draft) for (const n of a.needs ?? []) seen.add(`${a.bot}/${n.app}`);
-    if (this.drive.status().on) said.set("chatgpt/OneDrive", "write");
+    if (this.drive.status().on) for (const b of BOTS) if (b.tools.includes("onedrive_write")) said.set(`${b.id}/OneDrive`, "write");
     return (bot: string, app: string) => { const k = `${bot}/${app}`; return ({ write: "yes", read: "read", no: "no" } as const)[said.get(k) as "no"] ?? (seen.has(k) ? "yes" : "?"); };
   }
   /** For each bot, what it can reach of everything the agents need. */
@@ -645,6 +648,7 @@ export class Center extends DurableObject<Env> {
       const s = this.snapshot(), a = s.agents.find((x) => x.name === d.agent && x.home), to = this.bot(String(d.to)).id;
       if (!a) throw new UserError("That agent isn't in your agents repo.");
       if (this.openMove(a.name)) throw new UserError(`${a.name} is already being switched. Cancel that first.`);
+      if (to !== a.bot) this.takes(to);
       this.ready(to);
       const slots = this.checkSlots(d.slots), others = this.jobs().filter((j) => j.origin !== AGENT + a.name);
       const taken = slots.find((x) => others.some((j) => j.name.toLowerCase() === x.name.toLowerCase() && !this.same(j, a.name)));
