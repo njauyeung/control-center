@@ -335,7 +335,7 @@ const runItem = (y) => el("li", {}, el("p", { class: "s" }, dot(RUN[y.status]?.[
 /** Everything about one schedule: what it does and how, its runs, what changed, and its settings. */
 function lineSheet(x, tab = "about", back = null) {
   const again = () => lineSheet(lines().find((y) => y.key === x.key) ?? x, tab, back), a = x.agent, j = x.kept, r = x.old, its = stacks().find((g) => a && g.at.has(a.name));
-  const runs = j ? S.jobRuns.filter((y) => y.job === j.id) : a ? S.runs.filter((y) => y.agent === a.name) : [], timed = x.when && (x.when.days.length || x.when.monthday);
+  const title_ = a && x.many === 1 ? a.name : plainName(x.title), runs = j ? S.jobRuns.filter((y) => y.job === j.id) : a ? S.runs.filter((y) => y.agent === a.name) : [], timed = x.when && (x.when.days.length || x.when.monthday);
   const about_ = () => [el("p", {}, a?.description || j?.instructions || ""),
     facts([["Run by", name(x.bot)], ["Runs", j ? j.schedule : x.words || (timed ? a?.runs.replaceAll('"', "") : "When you ask")], ["Last run", x.last?.at && `${RUN[x.last.status]?.[1] ?? "Ran"}, ${when(x.last.at)}`], ["Next run", x.on && (j?.next || r?.nextRun) && when(j?.next || r.nextRun)],
       its && ["Part of", el("button", { class: "more s", type: "button", onclick: () => stackSheet(its) }, `Stage ${its.at.get(a.name)} of ${its.title}`)]]), a && flowPart(a, again)];
@@ -350,7 +350,7 @@ function lineSheet(x, tab = "about", back = null) {
     !x.on && x.state !== "run" && canRun(x.bot) && el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => runSheet(x) }, "Run once now")),
     a ? el("div", { class: "bar" }, el("button", { class: "btn", type: "button", onclick: () => switchSheet(a) }, "Change bot or schedule"), a.home && link(`https://github.com/${S.repo}/blob/main/${a.home}`, "Edit its instructions")) : j && jobForm(j), web(B(x.bot)?.home) && !j && el("div", { class: "bar" }, link(B(x.bot).home, `Open ${name(x.bot)}`))];
   const all = [["about", "Summary", 0, about_], ["runs", "Latest runs", 0, runs_], a?.home && ["log", "Change log", 0, log], ["set", "Settings", 0, set]].filter(Boolean), id = a?.name ?? plainName(x.title);
-  const d = listSheet([plainName(x.title), editFace(id, AGENT, "big2")], [a && a.name !== plainName(x.title) && a.name, name(x.bot), STATE[x.state][1].toLowerCase()].filter(Boolean).join(", "), () => tabs(x.title, all, tab, (k) => { tab = k; $("sheet").redraw(true); }));
+  const d = listSheet([title_, editFace(id, AGENT, "big2")], [a && a.name !== title_ && a.name, name(x.bot), STATE[x.state][1].toLowerCase()].filter(Boolean).join(", "), () => tabs(x.title, all, tab, (k) => { tab = k; $("sheet").redraw(true); }));
   d.classList.add("broad"); d.still = true; if (back) backTo(...back);
 }
 
