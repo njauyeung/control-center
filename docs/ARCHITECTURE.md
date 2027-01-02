@@ -112,16 +112,19 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 
 ## Files from the owner
 
-`files.ts` keeps what the owner attaches: up to four files of 5 MB each, on a chat message or a job. They are in pieces in this app's own database, 500 MB in all.
+`files.ts` keeps what the owner attaches: up to four files of 5 MB each, on a chat message or a job. They are in pieces in this app's own database. It is a cache of 500 MB, not a place to store things.
 
-- A file belongs to one message or one job, and is deleted with it. A schedule sends its files on every run. One that was never sent goes after a day.
+- A chat file is cleared at the next half-hourly refresh once every bot it went to has answered, an hour after it was added at the earliest, and not while a link to it still works. Its name stays in the chat.
+- A schedule's files stay until he changes them, because every run needs them. A one-time task's files stay until the room is needed.
+- When the cache is full, the oldest answered chat files are cleared first, then the oldest files of finished one-time tasks. Files of schedules and unfinished work are never cleared. If only those are left, the new file is refused.
+- A file belongs to one message or one job, and is deleted with it. One that was never sent goes after a day.
 - The work names each file and its id. `get_file` gives the words of text and Office files, shows pictures, and gives a link for everything else. Only the bot the work went to can open it.
 - The link needs no sign-in, so a bot can fetch it. Its long random part is the key, and it stops after an hour.
 - Files are not in the backup.
 
 ## The chat bar
 
-It is at the bottom of every page, drawn by `drawTalk()` outside the page itself, so redrawing a page never touches what is being typed. Dictation is the browser's own, and is hidden where there is none.
+It is at the bottom of every page, drawn by `drawTalk()` outside the page itself, so redrawing a page never touches what is being typed. It follows light and dark mode like the rest. Dictation is the browser's own, and is hidden where there is none.
 
 The app reads the repos again when it is opened or come back to (`freshen()`), so no page has a refresh button.
 

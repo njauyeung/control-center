@@ -831,6 +831,7 @@ function attach(held, changed) {
 /** Files as small labels. With `held` they can be taken off again, otherwise they open. */
 const chips = (l, held, changed) => l.length > 0 && el("div", { class: "files" }, l.map((f) => held
   ? el("span", { class: "file" + (f.busy ? " busy" : "") }, icon("doc"), el("span", {}, f.name), el("span", { class: "m" }, f.busy ? "Adding…" : bytes(f.size)), el("button", { type: "button", "aria-label": `Take off ${f.name}`, onclick: () => { const at = held.indexOf(f); if (at >= 0) held.splice(at, 1); changed(); } }, icon("x")))
+  : f.gone ? el("span", { class: "file gone", title: "It went to the bot, so it isn’t kept here any more" }, icon("doc"), el("span", {}, f.name), el("span", { class: "m" }, "Cleared"))
   : el("a", { class: "file", href: "/api/file?id=" + encodeURIComponent(f.id), target: "_blank", rel: "noreferrer" }, icon("doc"), el("span", {}, f.name), el("span", { class: "m" }, bytes(f.size)))));
 const talk = { to: new Set(), agent: "", low: false, open: false, files: [] };
 try { const was = localStorage.getItem("ask-bots"); if (was) for (const id of was.split(",")) talk.to.add(id); } catch { /* it only remembers who you wrote to last */ }

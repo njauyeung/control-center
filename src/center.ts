@@ -1253,7 +1253,7 @@ export class Center extends DurableObject<Env> {
     for (const b of this.ears.expire()) await this.notify("problems", `${this.bot(b).name} stopped listening`, "New work will wait. Send it the message in Settings again.", "settings");
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     this.chat.clean(before(180 * 24 * 60));
-    this.files.clean();
+    this.files.tidy();
     // Answers to queue items are kept for good. Tests and instructions aren't.
     this.sql("delete from decisions where item = '' and at < ?", before(120 * 24 * 60));
     for (const t of this.work.release()) await this.notify("problems", `${t.agent} didn't finish a task`, `${t.title}. Check what was done, then put it back or cancel it on the Queue page.`, "queue");

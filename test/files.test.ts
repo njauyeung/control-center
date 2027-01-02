@@ -65,3 +65,10 @@ test("a task that could not start keeps its files for another try", async () => 
   const { id } = await ok("task-add", { bot: "muse", name: "Yes", instructions: "x", files: [f.id] });
   assert.deepEqual((await state()).jobs.find((j: any) => j.id === id).files.map((x: any) => x.name), ["again.txt"]);
 });
+
+test("the half-hourly refresh runs the clean-up, and leaves a file that was only just sent", async () => {
+  const f = (await put("fresh.txt", "fresh")).body;
+  await ok("say", { text: "Look", to: ["muse"], files: [f.id] });
+  await (await (app.mf as any).getWorker()).scheduled({ cron: "*/30 * * * *" });
+  assert.equal((await use(muse, "get_file", { id: f.id })).text, "fresh");
+});
