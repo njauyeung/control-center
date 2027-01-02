@@ -8,7 +8,7 @@ export const dots: Adapter = {
   // A dot uses ChatGPT's plugins and its sign-in, so its own address is what tells the two apart.
   signsInFrom: [], door: { path: "/mcp/dots", shares: chatgpt.id },
   // OpenAI says a dot's own work doesn't count toward the plan's limits for now. Tasks it starts in ChatGPT do.
-  usage: "Not limited for now",
+  usage: "Not counted in your plan",
   tools: chatgpt.tools,
   setup: {
     hello: `${AT} You are "dots" in my Control Center. Always use the Control Center Dots plugin for it, never the one called Control Center, which is for regular ChatGPT. Call list_agents and tell me how many agents I have. Then call log_run with agent "dots", status ok and the summary "Dots is connected". If you can't see log_run or aren't allowed to use it, say so plainly.`,
