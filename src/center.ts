@@ -5,6 +5,7 @@ import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.
 import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor, TALK } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
+import { Doorbell, type Ping } from "./ping.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
 import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
@@ -51,6 +52,7 @@ export const ARCHIVE = "archive";
 export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
   private chat!: Chat;
+  private bell!: Doorbell;
   private drive = new OneDrive({ get: (k) => this.get(k), set: (k, v) => this.set(k, v) }, (why) => this.notify("problems", "OneDrive disconnected", why, "settings"));
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -103,12 +105,14 @@ export class Center extends DurableObject<Env> {
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'bot'")) this.sql("alter table job_runs add column bot text not null default 'claude'");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'note'")) this.sql("alter table job_runs add column note text not null default ''");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'ran_on'")) this.sql("alter table job_runs add column ran_on text not null default ''");
+    this.bell = new Doorbell((q, ...a) => this.sql(q, ...a));
+    if (this.bell.fresh) this.countPickers();
   }
 
   private sql(q: string, ...a: unknown[]): Row[] { return this.ctx.storage.sql.exec(q, ...(a as SqlStorageValue[])).toArray(); }
   private one(q: string, ...a: unknown[]): Row | undefined { return this.sql(q, ...a)[0]; }
   private get<T>(key: string): T | null { const r = this.one("select value from settings where key = ?", key); return r ? JSON.parse(r.value) : null; }
-  private set(key: string, value: unknown) { this.sql("insert or replace into settings values(?,?)", key, JSON.stringify(value)); }
+  private set(key: string, value: unknown) { this.sql("insert or replace into settings values(?,?)", key, JSON.stringify(value)); if (key === "scan" || key === "here") this.countPickers(); }
   private async wrap<T>(work: () => Promise<T> | T): Promise<Result<T>> {
     try { return { ok: true, value: await work() }; } catch (e) {
       if (e instanceof UserError) return { ok: false, error: e.message };
@@ -447,6 +451,7 @@ export class Center extends DurableObject<Env> {
   }
   private async store(j: Job) {
     this.sql("insert or replace into jobs values(?,?,?)", j.id, JSON.stringify(j), j.on ? nextRun(j.when, Date.now()) : 0);
+    this.countPickers();
     await this.wind();
   }
   /** Sets the one alarm to the earliest job that is due. */
@@ -536,7 +541,7 @@ export class Center extends DurableObject<Env> {
     });
   }
   async runJob(id: string, note = ""): Promise<Result<null>> { return this.wrap(async () => { const j = this.job(id); if (j.bot !== "claude") this.ready(j.bot); await this.start(j, "you", short(note.trim(), 4000)); return null; }); }
-  async removeJob(id: string) { this.sql("delete from jobs where id = ?", id); this.sql("delete from job_runs where job = ? and status = 'queued'", id); await this.wind(); }
+  async removeJob(id: string) { this.sql("delete from jobs where id = ?", id); this.sql("delete from job_runs where job = ? and status = 'queued'", id); this.countPickers(); await this.wind(); }
 
   async connectLink(bot: string, url: string, key: string): Promise<Result<null>> {
     return this.wrap(() => {
@@ -1148,6 +1153,10 @@ export class Center extends DurableObject<Env> {
 
   /** Agents of this bot whose instructions say they take work from other agents. */
   private pickers(bot: string) { return this.here().includes(BOT_LANE) ? this.agents().filter((a) => a.bot === bot && a.picks).map((a) => a.name) : []; }
+  /** Tells the doorbell who picks up tasks, whenever something that decides it changes. */
+  private countPickers() { this.bell.pickers(this.here().includes(BOT_LANE) ? this.agents().filter((a) => a.picks).map((a) => ({ agent: a.name, bot: a.bot })) : []); }
+  /** Anyone may ask this, so it is two numbers and nothing else. */
+  ping(bot: string): Ping { return this.bell.read(bot); }
   /** Claude and Duet share a sign-in, so for those two the agent says who it is. Any other bot can only be itself. */
   private sender(caller: string, agent: string) { const bot = this.agents().find((a) => a.name === agent)?.bot; return caller === "claude" && bot === "duet" ? "duet" : caller; }
   /** Bots read the reason when something isn't allowed, so it comes back as text. */
@@ -1282,6 +1291,7 @@ export class Center extends DurableObject<Env> {
     for (const j of this.jobs().filter((x) => x.bot === id)) this.sql("update jobs set data = ?, next = 0 where id = ?", JSON.stringify({ ...this.job(j.id), bot: "claude", on: false }), j.id);
     for (const t of ["keys", "seen", "routines", "links", "changes", "fits", "access"]) this.sql(`delete from ${t} where bot = ?`, id);
     this.sql("delete from bots where id = ?", id);
+    this.countPickers();
   }
 
   /** Makes the key a bot signs in with when it can't use the sign-in page. Only its hash is kept. */

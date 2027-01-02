@@ -4,6 +4,7 @@
  * so two bots can never take the same task or write over each other.
  */
 import { type Closed, type Item, type Task, toItem } from "./scan.ts";
+import { TASKS_SHOWN } from "./ping.ts";
 
 type Row = Record<string, any>;
 type Sql = (q: string, ...a: unknown[]) => Row[];
@@ -259,7 +260,7 @@ export class Work {
   }
   /** Open work for these agents, one short line each. `news` is only what is urgent and hasn't been mentioned yet. */
   forAgents(agents: string[], news = false) {
-    return this.sql("select * from work where lane = 'bots' and status = 'open' order by added, id").filter((r) => agents.includes(r.agent) && (!news || (!r.told && JSON.parse(r.data).urgent))).slice(0, 20).map((r) => {
+    return this.sql("select * from work where lane = 'bots' and status = 'open' order by added, id").filter((r) => agents.includes(r.agent) && (!news || (!r.told && JSON.parse(r.data).urgent))).slice(0, TASKS_SHOWN).map((r) => {
       if (news) this.sql("update work set told = 1 where lane = 'bots' and agent = ? and id = ?", r.agent, r.id);
       const d = JSON.parse(r.data);
       return { agent: r.agent, id: r.id, from: d.from, title: d.title, ...(d.urgent && { urgent: true }) };
