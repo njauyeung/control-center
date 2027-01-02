@@ -894,15 +894,18 @@ export class Center extends DurableObject<Env> {
     return { readings: this.usage.list(), asking: [...new Set(open)], from: Object.fromEntries(this.bots().map((b) => [b.id, this.planOf(b.id)])) };
   }
   /** One press, one request to each plan. Only the owner starts it, because every bot that answers uses a little of its plan. */
-  async askUsage(): Promise<Result<{ asked: number }>> {
+  async askUsage(only = ""): Promise<Result<{ asked: number }>> {
     return this.wrap(async () => {
-      if (this.usageState().asking.length) throw new UserError("Already asking. Each card updates as its bot answers.");
-      const able = this.bots().map((b) => b.id).filter((b) => { if (this.planOf(b) !== b) return false; try { this.ready(b); return true; } catch { return false; } });
+      const asking = this.usageState().asking, plan = only && this.planOf(this.bot(only).id);
+      if (plan) this.ready(plan);
+      const able = this.bots().map((b) => b.id).filter((b) => { if (plan ? b !== plan : this.planOf(b) !== b) return false; try { this.ready(b); return true; } catch { return false; } });
       if (!able.length) throw new UserError("No bot is set up to answer yet. Test one in Settings first.");
+      const ask = able.filter((b) => !asking.includes(b));
+      if (!ask.length) throw new UserError("Already asking. The card updates when the answer comes.");
       // One nobody collected is replaced, so a bot that was away is never asked twice.
-      this.sql("delete from changes where action = ? and status in ('queued', 'started')", USAGE);
-      await Promise.all(able.map((b) => this.post(b, b === "duet" ? HUB : "", USAGE, "Usage", USAGE, (id) => askUsage(adapter(b)?.plan ?? "your own plan", id))));
-      return { asked: able.length };
+      for (const b of ask) this.sql("delete from changes where bot = ? and action = ? and status in ('queued', 'started')", b, USAGE);
+      await Promise.all(ask.map((b) => this.post(b, b === "duet" ? HUB : "", USAGE, "Usage", USAGE, (id) => askUsage(adapter(b)?.plan ?? "your own plan", id))));
+      return { asked: ask.length };
     });
   }
   /** Who is calling decides whose plan it is, so no bot can report another's. */

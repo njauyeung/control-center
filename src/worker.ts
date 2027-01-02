@@ -61,7 +61,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "switch": return out(await c.switchAgent(d));
     case "switch-preview": return json(await c.preview(d));
     case "switch-step": return out(await c.moveStep(s("id"), s("what")));
-    case "usage": return out(await c.askUsage());
+    case "usage": return out(await c.askUsage(s("bot")));
     case "logins": return out(await c.askLogins(s("bot")));
     case "job-save": return out(await c.saveJob(d));
     case "task-add": return out(await c.addTask(d));

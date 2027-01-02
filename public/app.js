@@ -826,12 +826,19 @@ function cardUsage(id) {
   return el("span", { class: "lim on-card" }, at);
 }
 const usageAt = () => S.usage.readings.map((u) => u.at).filter(Boolean).sort().at(-1);
-/** Asks every bot at once. It only ever runs when pressed, never when the page opens. */
-const usageTap = () => { const on = S.usage.asking.length > 0, b = tap("redo", on ? "Asking for usage" : `Refresh usage${usageAt() ? `. Last read ${ago(usageAt())}` : ""}`, on ? null : act(async () => { const { asked } = await api("usage", {}); await load(); say(`Asked ${n(asked, "bot")}`); })); b.classList.toggle("turn", on); return b; };
+/** Asks one bot, or every bot when none is named. It only ever runs when pressed, never when the page opens. */
+const usageTap = (id = "") => {
+  const from = S.usage.from[id] ?? "", on = id ? S.usage.asking.includes(from) : S.usage.asking.length > 0, at = id ? reading(id)?.at : usageAt(), what = id ? `${name(id)}’s usage` : "all usage";
+  const b = tap("redo", on ? `Asking for ${what}` : from && !canRun(from) ? `Set up ${name(from)} in Settings first` : `Refresh ${what}${at ? `. Last read ${ago(at)}` : ""}`, on || (from && !canRun(from)) ? null : act(async () => { const { asked } = await api("usage", { bot: id }); await load(); say(id ? `Asked ${name(from)}` : `Asked ${n(asked, "bot")}`); }));
+  b.classList.toggle("turn", on); return b;
+};
 /** One card per bot. On a phone they are a pile: swipe to go through it, tap to open one. */
 function team(all) {
-  const cards = S.bots.map((b) => { const h = health(b, all); return el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + h.c }, dot(h.c), h.t), el("strong", {}, b.name), el("span", { class: "s m now" }, h.busy.length ? h.busy[0].title : h.wait ? `${h.wait} waiting for you` : canRun(b.id) ? "Nothing waiting" : "Connect it in Settings"), el("span", { class: "s nums2" }, el("span", { class: "m" }, `${h.open} open`), el("span", { class: "m" }, h.done ? `${h.done} done` : "")), cardUsage(b.id)); });
-  return deckOf("bots", S.bots, cards);
+  return deckOf("bots", S.bots, S.bots.map((b) => {
+    const h = health(b, all), tones = h.mine.filter((x) => x.col === "you").map((x) => x.tone), worst = ["red", "amber", "green"].find((t) => tones.includes(t)) ?? "amber";
+    return el("div", { class: "matebox" }, el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("strong", {}, b.name),
+      el("span", { class: "s now" + (h.wait ? "" : " m") }, dot(h.wait ? worst : ""), h.wait ? `${h.wait.toLocaleString()} waiting for you` : h.busy.length ? "Working" : h.t), cardUsage(b.id)), usageTap(b.id));
+  }));
 }
 /** Who the next message goes to. The same choice decides whose messages show. */
 const BIGGEST = 5 * 1024 * 1024, MOST = 4, bytes = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
@@ -947,7 +954,7 @@ const V = {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, all = S.repo ? pieces() : [], you = all.filter((x) => x.col === "you").length;
     for (const k of ["bot", "agent"]) if (pf[k] && !(k === "bot" ? S.bots.some((b) => b.id === pf.bot) : S.agents.some((a) => a.name === pf.agent))) pf[k] = "";
-    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "", S.repo && usageTap())];
+    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "")];
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.filter((s) => !s[1]).map(([t, ok, id]) => el("li", {}, el("span", {}, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
     out.push(team(all));

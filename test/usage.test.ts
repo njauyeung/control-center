@@ -94,3 +94,12 @@ test("a bot without the new tool answers with log_run, and its open problem clos
   assert.deepEqual([r.meters[0].used, r.problem, s.usage.asking], [41, "", []]);
   assert.deepEqual(s.breaks.map((b: any) => !!b.fixed).sort(), [false, true]);
 });
+
+test("one card asks only its own plan, and Claude's card asks Duet", async () => {
+  await use(muse, "report_usage", { limits: [week()] });
+  assert.match((await app.call("usage", { bot: "claude" })).body.error, /\w/);
+  assert.deepEqual((await state()).usage.asking, []);
+  assert.deepEqual((await app.call("usage", { bot: "muse" })).body, { asked: 1 });
+  assert.match((await app.call("usage", { bot: "muse" })).body.error, /Already/);
+  assert.equal((await app.call("usage", { bot: "nobody" })).status, 400);
+});

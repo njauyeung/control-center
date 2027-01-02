@@ -85,7 +85,7 @@ Dots signs up for one event, `work.waiting`, through the connector (MCP Events).
 
 ## Plan usage
 
-**The refresh icon** on Overview puts one `usage` request in each plan's line, next to its other changes, and wakes the bots as usual. Each looks at its own plan and answers once, which also closes the request: with `report_usage`, or with `log_run` and a line this app can read. Bots keep an old list of tools for hours, so a request must never depend on a new one. Cards fill in one by one, and a slow bot holds nobody up.
+**The refresh icon** on a bot's card puts one `usage` request in its plan's line, next to its other changes, and wakes that bot as usual. The one in Settings does it for every plan. Each looks at its own plan and answers once, which also closes the request: with `report_usage`, or with `log_run` and a line this app can read. Bots keep an old list of tools for hours, so a request must never depend on a new one. Cards fill in one by one, and a slow bot holds nobody up.
 
 - Only a press starts it. Every answer costs that bot a small run, so opening the page never asks.
 - `planOf` in a bot's folder says whose plan it shares. Claude shows Duet's answer, and ChatGPT shows Dots'. So there are four requests for six cards.
@@ -109,7 +109,7 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 `public/app.js` draws everything from `state()`. It doesn't name the bots, apart from their setup steps in Settings and the few ways Claude, Duet and ChatGPT really differ.
 
 - `pieces()` lists every piece of work once, in one of four places: needs approval, pending, bot to bot, finished. The bot cards, the bot sidebar and the pipeline all read it, so a new kind of work is added there and shows in all three.
-- The percentage on a card is what the bot finished in 7 days, out of that plus everything still open.
+- A card shows only what waits for the owner, in the colour of the worst of it, and the plan's usage. What a bot finished is in its sidebar.
 - Edits on the Schedules page are `drafts` in the browser. Nothing is sent before Save.
 - **Add task** calls `task-add`, and needs a name. With days it makes a schedule that is on. Without, it makes a job with origin `once`, which runs now, stays out of Schedules, and is removed 30 days after its last run.
 
