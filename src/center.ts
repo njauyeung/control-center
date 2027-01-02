@@ -891,19 +891,20 @@ export class Center extends DurableObject<Env> {
     });
   }
   /** Sends what is held, to one bot or to all, and starts each bot once. One that can't be reached doesn't stop the others. */
-  async sendHeld(only: string): Promise<Result<{ sent: number }>> {
+  /** Sends the answers that wait in Pending: all of them, one bot's, or one agent's. */
+  async sendHeld(only: string, agent = ""): Promise<Result<{ sent: number }>> {
     return this.wrap(async () => {
       let sent = 0;
       const wrong: string[] = [];
-      for (const d of this.sql("select * from decisions where status = 'held' and action = 'skip' and agent in (?, ?) and (?3 = '' or bot = ?3)", PREFS, FIXES, only)) {
+      for (const d of this.sql("select * from decisions where status = 'held' and action = 'skip' and agent in (?, ?) and (?3 = '' or bot = ?3) and (?4 = '' or agent = ?4)", PREFS, FIXES, only, agent)) {
         if (!this.work.close(d.agent, d.item, OUTCOME.skip, { note: d.note })) continue; // one from the repo has a log entry for its bot to delete
         this.sql("update decisions set status = 'ok', result = 'Dropped. No bot was needed.', at = ? where id = ?", now(), d.id);
         await this.guideDone(d.item, false);
         sent++;
       }
-      for (const { bot } of this.sql("select distinct bot from decisions where status = 'held' and (?1 = '' or bot = ?1)", only)) try {
-        if (bot === "duet") for (const { agent } of this.sql("select distinct agent from decisions where status = 'held' and bot = 'duet'")) this.hears(agent); else this.ready(bot);
-        sent += this.sql("update decisions set status = 'queued', at = ? where status = 'held' and bot = ? returning id", now(), bot).length;
+      for (const { bot } of this.sql("select distinct bot from decisions where status = 'held' and (?1 = '' or bot = ?1) and (?2 = '' or agent = ?2)", only, agent)) try {
+        if (bot === "duet") for (const d of this.sql("select distinct agent from decisions where status = 'held' and bot = 'duet' and (?1 = '' or agent = ?1)", agent)) this.hears(d.agent); else this.ready(bot);
+        sent += this.sql("update decisions set status = 'queued', at = ?1 where status = 'held' and bot = ?2 and (?3 = '' or agent = ?3) returning id", now(), bot, agent).length;
         if (bot === "claude") await this.answerClaude(); else await this.wake(bot, false);
       } catch (e) { if (!(e instanceof UserError)) throw e; wrong.push(e.message); }
       if (wrong.length) throw new UserError(wrong.join(" "));

@@ -128,6 +128,17 @@ test("an answer given before the switch goes to the bot that has the agent now",
   assert.equal((await work("grok-bot")).decisions[0].title, "An idea");
 });
 
+test("one agent's answers can be sent without the rest", async () => {
+  await use(grok, "add_to_queue", { agent: "ideas", items: [{ title: "First", action: "Use it", ref: "s1" }] });
+  await use(grok, "add_to_queue", { agent: "posts", items: [{ title: "Second", action: "Use it", ref: "s2" }] });
+  for (const i of (await state()).queue.filter((x: any) => ["First", "Second"].includes(x.title))) await ok("decide", { agent: i.agent, id: i.id, action: "approve", text: "" });
+  assert.deepEqual(await ok("send-held", { agent: "posts" }), { sent: 1 });
+  assert.deepEqual((await state()).pending.filter((d: any) => d.status === "held").map((d: any) => d.agent), ["ideas"]);
+  assert.match(await err("send-held", { agent: "posts" }), /Nothing is waiting/);
+  assert.deepEqual(await ok("send-held", { agent: "ideas" }), { sent: 1 });
+  assert.equal((await work("grok-bot")).decisions.length, 2);
+});
+
 test("a bot without the login isn't offered the work, and a failed check moves nothing", async () => {
   const slots = [{ name: "Drafts", when: { ...daily, time: "09:00", more: ["13:00"] } }, { name: "Scorecard", when: { ...daily, days: [0], time: "19:00" } }];
   await ok("switch", { agent: "posts", to: "muse", slots });

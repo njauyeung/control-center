@@ -58,7 +58,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "instruct": return out(await c.instruct(d));
     case "say": return out(await c.say(d));
     case "chat-read": await c.read(); return json({ ok: true });
-    case "send-held": return out(await c.sendHeld(s("bot")));
+    case "send-held": return out(await c.sendHeld(s("bot"), s("agent")));
     case "queue-move": return out(await c.moveQueue(s("name")));
     case "task-back": await c.taskBack(s("agent"), s("id")); return json({ ok: true });
     case "task-cancel": return out(await c.taskCancel(s("agent"), s("id")));
