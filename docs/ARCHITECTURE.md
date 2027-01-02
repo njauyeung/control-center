@@ -11,6 +11,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `center.ts` is one Durable Object with its own SQLite database. It holds all state.
 - `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
 - `chat.ts` keeps what the owner and the bots write to each other.
+- `files.ts` keeps files the owner hands to a bot.
 - `ping.ts` is the doorbell for bots that can't be woken.
 - `events.ts` wakes bots that sign up for events over the connector.
 - `jobs.ts` works out when jobs are due.
@@ -108,6 +109,21 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 ## One bot asking another
 
 `ask_bot` puts a whole task in the owner's queue under `handoffs`, with the bot that should do it. He can change the words. His yes, once sent, calls `addTask`, so it runs like a task he added himself. `leave_task` is different: it is the next step of an agent's usual work and needs no yes.
+
+## Files from the owner
+
+`files.ts` keeps what the owner attaches: up to four files of 5 MB each, on a chat message or a job. They are in pieces in this app's own database, 500 MB in all.
+
+- A file belongs to one message or one job, and is deleted with it. A schedule sends its files on every run. One that was never sent goes after a day.
+- The work names each file and its id. `get_file` gives the words of text and Office files, shows pictures, and gives a link for everything else. Only the bot the work went to can open it.
+- The link needs no sign-in, so a bot can fetch it. Its long random part is the key, and it stops after an hour.
+- Files are not in the backup.
+
+## The chat bar
+
+It is at the bottom of every page, drawn by `drawTalk()` outside the page itself, so redrawing a page never touches what is being typed. Dictation is the browser's own, and is hidden where there is none.
+
+The app reads the repos again when it is opened or come back to (`freshen()`), so no page has a refresh button.
 
 ## Add a bot
 

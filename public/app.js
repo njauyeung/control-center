@@ -41,7 +41,7 @@ const when = (t) => (t ? new Date(t).toLocaleString([], { weekday: "short", mont
 const n = (c, w) => `${c.toLocaleString()} ${w}${c === 1 ? "" : "s"}`;
 const web = (u) => /^https?:\/\//.test(u || ""), B = (id) => S.bots.find((b) => b.id === id), name = (id) => B(id)?.name || id;
 const dot = (c) => el("span", { class: "dot " + c, "aria-hidden": "true" });
-const head = (t, sub, ...right) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, t), sub && el("p", { class: "m" }, sub)), el("div", { class: "tools" }, right, S && askBar()));
+const head = (t, sub, ...right) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, t), sub && el("p", { class: "m" }, sub)), el("div", { class: "tools" }, right));
 const link = (u, t) => el("a", { class: "btn", href: u, target: "_blank", rel: "noreferrer" }, t);
 const copy = (t, label) => el("button", { class: "btn", type: "button", onclick: act(() => navigator.clipboard.writeText(t), "Copied") }, label);
 /** Related things share one box. */
@@ -49,11 +49,11 @@ const panel = (id, title, sub, ...kids) => el("section", { id, class: "box" }, e
 /** One plain row inside a box. */
 const cell = (...kids) => el("div", { class: "cell" }, kids);
 /** Every page has the same one. */
-const refresh = () => el("button", { class: "btn", onclick: change("refresh", {}, "Up to date") }, "Refresh");
 const ICON = {
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   bin: '<path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.500"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',
   shrink: '<path d="M4 10h6V4M20 10h-6V4M4 14h6v6M20 14h-6v6"/>', grow: '<path d="M4 9.500V4h5.500M20 9.500V4h-5.500M4 14.500V20h5.500M20 14.500V20h-5.500"/>', doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
   heart: '<path d="M12 20S4 15 4 9.300A4.200 4.200 0 0 1 12 7a4.200 4.200 0 0 1 8 2.300C20 15 12 20 12 20z"/>', reply: '<path d="M20 11.500a7.500 7.500 0 0 1-11 6.600L4 19.500l1.400-4.600A7.500 7.500 0 1 1 20 11.500z"/>',
 };
 /** The round badge that stands for an agent or a bot. */
@@ -95,16 +95,18 @@ function whenPicker(w, label = "When") {
   } };
 }
 function jobForm(j) {
+  const held = [...(j?.files ?? [])], shelf = el("div", { class: "shelf" }), draw = () => shelf.replaceChildren(...[chips(held, held, draw), el("button", { class: "btn", type: "button", disabled: held.length >= MOST, onclick: () => up.pick() }, icon("plus"), "Add files"), el("span", { class: "s m" }, `${held.length} of ${MOST}, up to 5 MB each. They go with every run.`)].filter(Boolean)), up = attach(held, draw); draw();
   const w = whenPicker(j?.when);
   const f = el("form", { class: "in form", onsubmit: act(async () => {
     const v = (k) => f.elements[k].value, when = w.read();
-    const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: v("bot"), model: j?.model, instructions: v("instructions"), context: v("context"), when });
+    const { id } = await api("job-save", { id: j?.id, name: v("name"), bot: v("bot"), model: j?.model, instructions: v("instructions"), context: v("context"), when, files: up.ids() });
     $("sheet")?.close(); await load();
   }, "Saved") }, field("Name", { name: "name", value: j?.name ?? "", required: true, maxlength: "80" }),
     el("label", { class: "s" }, "Bot", el("select", { name: "bot", required: true }, takers(j?.bot).map((b) => el("option", { value: b.id, selected: b.id === (j?.bot ?? takers().find((x) => canRun(x.id))?.id), disabled: b.id !== j?.bot && !canRun(b.id) }, b.name + (b.id === j?.bot || canRun(b.id) ? "" : " (not set up)"))))),
     w.nodes,
     el("label", { class: "s" }, "What it should do", el("textarea", { name: "instructions", rows: "8", required: true }, j?.instructions ?? "")),
     el("label", { class: "s" }, "Extra context", el("textarea", { name: "context", rows: "4", placeholder: "Anything it should know on every run, such as what you care about right now" }, j?.context ?? "")),
+    el("div", { class: "s" }, "Files", shelf, up.input),
     el("div", { class: "bar" }, el("button", { class: "btn pri" }, j ? "Save" : "Add job"), j && el("button", { class: "btn", type: "button", onclick: act(async () => { if (confirm(`Delete ${j.name}? Its schedule and instructions are gone for good.`)) { await api("job-remove", { id: j.id }); $("sheet")?.close(); await load(); } }) }, "Delete")));
   return f;
 }
@@ -664,7 +666,7 @@ function pieceSheet(x) {
   const t = x.task, d = x.answer, path = [x.from && [x.from, agent(x.from)?.bot], [x.agent, x.bot], ...S.agents.filter((a) => a.flow?.after?.includes(x.agent)).map((a) => [a.name, a.bot])].filter(Boolean);
   const then = (label, sure, url, body, done) => el("button", { class: "btn", type: "button", onclick: act(async () => { if (sure && !confirm(sure)) return; await api(url, body); $("sheet")?.close(); await load(); say(done); }) }, label);
   sheet(x.title, x.note, path.length > 1 && el("div", { class: "route" }, path.map(([a, b], k) => [k > 0 && icon("link"), el("span", { class: a === x.agent ? "at" : "" }, a, b && el("span", { class: "m" }, ` ${name(b)}`))])),
-    x.job && el("p", { class: "pre" }, x.job.instructions), t?.action && el("p", {}, t.action), t?.notes && md(t.notes), d?.text && el("pre", {}, d.text), d?.note && el("p", {}, `“${d.note}”`), x.closed?.result && el("p", {}, x.closed.result), x.move && moveLine(x.move),
+    x.job && el("p", { class: "pre" }, x.job.instructions), x.job && chips(x.job.files ?? []), t?.action && el("p", {}, t.action), t?.notes && md(t.notes), d?.text && el("pre", {}, d.text), d?.note && el("p", {}, `“${d.note}”`), x.closed?.result && el("p", {}, x.closed.result), x.move && moveLine(x.move),
     el("p", { class: "m s" }, `${x.col === "done" ? "Finished" : "Since"} ${day(x.at.length === 10 ? x.at + "T12:00" : x.at)}`),
     el("div", { class: "bar" }, web(t?.link) && link(t.link, "Open link"), x.job && x.run.status === "queued" && then("Cancel it", `Cancel “${x.title}”? No bot will do it.`, "job-remove", { id: x.job.id }, "Cancelled"), d && d.status !== "started" && then("Take it back", "", "undecide", { id: d.id }, "Back with you"),
       d?.status === "started" && Date.now() - Date.parse(d.at) > 108e5 && then("Put back", `${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back?`, "undecide", { id: d.id }, "Back with you"),
@@ -741,21 +743,24 @@ function botSheet(id, tab = "now") {
 }
 /** A new task: what, who and when. One that runs once goes to the bot straight away. */
 function taskSheet() {
+  const held = [], shelf = el("div", { class: "shelf" }), draw = () => shelf.replaceChildren(...[chips(held, held, draw), el("button", { class: "btn", type: "button", disabled: held.length >= MOST, onclick: () => up.pick() }, icon("plus"), held.length ? "Add another" : "Add files"), el("span", { class: "s m" }, `${held.length} of ${MOST}, up to 5 MB each`)].filter(Boolean)), up = attach(held, draw); draw();
   let timed = false; const able = ready(), all = pieces(), w = whenPicker(null, "Repeats"); w.nodes[0].querySelector("[value=none]").remove();
-  const start = able.find((b) => b.id === pf.bot) ?? able[0], go_ = el("button", { class: "btn blue" }), soon = el("p", { class: "s m" }), model = el("label", { class: "s" }, "Model", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t_, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t_}: ${d.toLowerCase()}`)))), times = el("div", { class: "form fields" }, w.nodes);
+  const start = able.find((b) => b.id === pf.bot) ?? able[0], go_ = el("button", { class: "btn blue" }), soon = el("p", { class: "s m" }), model = el("label", { class: "s" }, "Model", el("select", { name: "model" }, Object.entries(MODEL).map(([k, [t_, d]]) => el("option", { value: k, selected: k === "sonnet" }, `${t_}: ${d.toLowerCase()}`)))), times = el("div", { class: "form fields" }, w.nodes), timesNote = el("p", { class: "s m", hidden: true }, "They go with every run, until you change them in Schedules.");
   const show = () => {
     const id = f.elements.bot.value, off = !!id && !B(id).runs, often = f.querySelector("[value=often]");
     // Claude and ChatGPT do one-off tasks. Schedules belong to the always-on bots.
     if (off && timed) { timed = false; f.querySelector("[value=once]").checked = true; }
     often.disabled = off; often.parentElement.classList.toggle("no", off); often.parentElement.querySelector(".m").textContent = off ? `${name(id)} doesn’t take schedules` : "Repeats on the days you pick";
-    model.hidden = id !== "claude"; times.hidden = !timed; go_.textContent = timed ? "Add schedule" : "Start task"; go_.disabled = !id;
+    model.hidden = id !== "claude"; times.hidden = timesNote.hidden = !timed; go_.textContent = timed ? "Add schedule" : "Start task"; go_.disabled = !id;
     soon.textContent = !id ? "Set up a bot in Settings first." : timed ? "It’s on as soon as you add it. Pause it any time in Schedules." : `${name(id)}: ${B(id).soon[0].toLowerCase()}${B(id).soon.slice(1)}.`; };
   const part = (t_, ...kids) => el("div", { class: "step", role: "group", "aria-label": t_ }, el("h3", {}, t_), kids), choice = (group, value, on, off, ...kids) => el("label", { class: "choice" + (off ? " no" : "") }, el("input", { type: "radio", name: group, value, checked: on, disabled: off }), kids);
   const f = el("form", { class: "form newtask", onchange: (e) => { if (e.target.name === "kind") timed = e.target.value === "often"; show(); }, onsubmit: act(async () => {
-    const v = (k) => f.elements[k].value, body = { instructions: v("what"), name: v("name"), bot: v("bot"), model: v("model"), ...(timed && { when: w.read() }) };
+    const v = (k) => f.elements[k].value, body = { instructions: v("what"), name: v("name"), bot: v("bot"), model: v("model"), files: up.ids(), ...(timed && { when: w.read() }) };
+    if (!up.ready()) throw Error("Still adding your file. Try again in a moment.");
     go_.disabled = true; let note = ""; try { note = (await api("task-add", body)).note; } finally { go_.disabled = false; }
     $("sheet")?.close(); await load(); say(note || (timed ? "Added to Schedules" : `Sent to ${name(body.bot)}`));
   }) }, part("Name", el("input", { name: "name", required: true, maxlength: "70", "aria-label": "Name", autocomplete: "off", placeholder: "For example: Toronto fintech hiring list" })), part("What should it do?", el("textarea", { name: "what", rows: "5", required: true, "aria-label": "What should it do?", placeholder: "For example: find 10 Toronto fintech companies hiring for sales, with a link to each posting" })),
+    part("Files", el("div", { ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); up.add([...e.dataTransfer.files]); } }, shelf, up.input), timesNote),
     part("Who does it?", el("div", { class: "choices" }, S.bots.map((b) => { const ok = able.includes(b); return choice("bot", b.id, b === start, !ok, face(b.id, BOT), el("span", {}, el("strong", {}, b.name), el("span", { class: "s m" }, ok ? health(b, all).t : "Not set up"))); })), model),
     part("When?", el("div", { class: "choices two" }, choice("kind", "once", true, false, el("span", {}, el("strong", {}, "Once, now"), el("span", { class: "s m" }, "A single run"))), choice("kind", "often", false, false, el("span", {}, el("strong", {}, "On a schedule"), el("span", { class: "s m" }, "Repeats on the days you pick")))), times),
     el("div", { class: "sendbar" }, soon, go_));
@@ -804,15 +809,47 @@ function team(all) {
   return deckOf("bots", S.bots, cards);
 }
 /** Who the next message goes to. The same choice decides whose messages show. */
-const talk = { to: new Set(), agent: "", low: false, open: false };
-let ears;
-/** The bar at the top right of every page. Pressing it opens the conversation from that spot. */
-function askBar() {
-  const fresh = S.chat.some((m) => !m.seen);
-  return el("button", { class: "ask", type: "button", "aria-haspopup": "dialog", "aria-expanded": String(talk.open), "aria-label": fresh ? "Chat, new messages" : "Chat", onclick: (e) => (talk.open ? shutTalk() : openTalk(e.currentTarget)) }, sign("chat"), el("span", { class: "m" }, "Ask your bots…"), fresh && el("em"));
+const BIGGEST = 5 * 1024 * 1024, MOST = 4, bytes = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
+/** Files being added to a message or a task. They go up as soon as they are picked, and count only once it is sent. */
+function attach(held, changed) {
+  const add = async (list) => {
+    for (const f of list) {
+      if (held.length >= MOST) { say(`Up to ${MOST} files at a time`); break; }
+      if (f.size > BIGGEST) { say(`${f.name} is over 5 MB`); continue; }
+      const x = { name: f.name || "Pasted picture.png", size: f.size, busy: true }; held.push(x); changed();
+      try {
+        const res = await fetch("/api/file", { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream", "X-File-Name": encodeURIComponent(x.name) }, body: f }), d = await res.json().catch(() => ({ error: "That file didn’t go through. Try again." }));
+        if (!res.ok) throw Error(d.error);
+        Object.assign(x, d, { busy: false });
+      } catch (e) { const at = held.indexOf(x); if (at >= 0) held.splice(at, 1); say(e.message === "Failed to fetch" ? "You’re offline. Check your connection." : e.message); }
+      changed();
+    }
+  };
+  const input = el("input", { type: "file", multiple: true, hidden: true, "aria-label": "Add files", onchange: (e) => { add([...e.target.files]); e.target.value = ""; } });
+  return { add, input, pick: () => input.click(), ready: () => !held.some((x) => x.busy), ids: () => held.map((x) => x.id).filter(Boolean) };
 }
-function openTalk(from) { talk.open = true; talk.low = true; go(location.hash.slice(1)); $("talk")?.animate?.([{ opacity: 0, transform: "scale(.55)" }, { opacity: 1, transform: "none" }], { duration: matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 320, easing: "cubic-bezier(.34,1.3,.64,1)" }); if (!coarse.matches) $("say")?.focus({ preventScroll: true }); }
-function shutTalk() { talk.open = false; clearTimeout(ears); $("talk")?.remove(); document.querySelector(".ask")?.setAttribute("aria-expanded", "false"); }
+/** Files as small labels. With `held` they can be taken off again, otherwise they open. */
+const chips = (l, held, changed) => l.length > 0 && el("div", { class: "files" }, l.map((f) => held
+  ? el("span", { class: "file" + (f.busy ? " busy" : "") }, icon("doc"), el("span", {}, f.name), el("span", { class: "m" }, f.busy ? "Adding…" : bytes(f.size)), el("button", { type: "button", "aria-label": `Take off ${f.name}`, onclick: () => { const at = held.indexOf(f); if (at >= 0) held.splice(at, 1); changed(); } }, icon("x")))
+  : el("a", { class: "file", href: "/api/file?id=" + encodeURIComponent(f.id), target: "_blank", rel: "noreferrer" }, icon("doc"), el("span", {}, f.name), el("span", { class: "m" }, bytes(f.size)))));
+const talk = { to: new Set(), agent: "", low: false, open: false, files: [] };
+try { const was = localStorage.getItem("ask-bots"); if (was) for (const id of was.split(",")) talk.to.add(id); } catch { /* it only remembers who you wrote to last */ }
+let ears;
+/** The bar at the bottom of every page. Writing in it opens the conversation above it. */
+function openTalk() { const was = talk.open; talk.open = true; talk.low = true; drawTalk(); if (!was && !matchMedia("(prefers-reduced-motion:reduce)").matches) $("talk")?.querySelector(".convo")?.animate([{ opacity: 0, transform: "translateY(16px) scale(.97)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "cubic-bezier(.22,1,.36,1)" }); if (!coarse.matches) $("say")?.focus({ preventScroll: true }); }
+function shutTalk() { if (!talk.open) return; talk.open = false; if (document.activeElement?.id === "say") document.activeElement.blur(); clearTimeout(ears); drawTalk(); }
+/** Your browser's own dictation. It costs nothing and uses none of a bot's plan. Browsers without it don't show the button. */
+const Hear = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+let hearing = null;
+function dictate() {
+  if (hearing) return hearing.stop();
+  const h = (hearing = new Hear()), start = (edits.get("chat") ?? "").trim(); h.lang = navigator.language; h.interimResults = true; h.continuous = true;
+  h.onresult = (e) => { const text = [start, [...e.results].map((x) => x[0].transcript).join("").trim()].filter(Boolean).join(" "); edits.set("chat", text); if ($("say")) $("say").value = text; };
+  h.onerror = (e) => { if (!["aborted", "no-speech"].includes(e.error)) say(e.error === "not-allowed" ? "Allow the microphone for this page first" : "Dictation isn’t available here"); };
+  h.onend = () => { hearing = null; drawTalk(); };
+  try { h.start(); } catch { hearing = null; return say("Dictation isn’t available here"); }
+  drawTalk();
+}
 /** How long a bot took, so a slow one shows. */
 const took = (m, d) => { const s = Math.round((Date.parse(d.at) - Date.parse(m.at)) / 1000); return !(s >= 0) ? "" : s < 90 ? ` in ${s} sec` : s < 5400 ? ` in ${Math.round(s / 60)} min` : ` in ${Math.round(s / 3600)} hr`; };
 const coarse = matchMedia("(pointer:coarse)");
@@ -820,68 +857,71 @@ function conversation() {
   const to = talk.to, all = S.reach.filter((b) => b.can);
   for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
   const everyone = all.length > 1 && all.every((b) => to.has(b.id)), one = to.size === 1 ? [...to][0] : "", again = () => drawTalk();
-  const people = el("select", { "aria-label": "Send to", class: "who2", onchange: (e) => { to.clear(); for (const b of all) if (e.target.value === "all" || e.target.value === b.id) to.add(b.id); talk.agent = ""; again(); } },
-    !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
+  const people = el("select", { "aria-label": "Which bot", class: "who2", onchange: (e) => { to.clear(); for (const b of all) if (e.target.value === "all" || e.target.value === b.id) to.add(b.id); talk.agent = ""; try { localStorage.setItem("ask-bots", [...to].join(",")); } catch { /* only a convenience */ } talk.open = true; talk.low = true; again(); $("say")?.focus({ preventScroll: true }); } },
+    !to.size && el("option", { value: "", selected: true, disabled: true }, "Pick a bot"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
     [...S.reach].sort((a, b) => b.can - a.can).map((b) => el("option", { value: b.id, selected: b.id === one && !everyone, disabled: !b.can }, b.can ? b.name : `${b.name} (not set up)`)));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
   const note = (d, m) => ({ queued: d.note || (d.bot === "chatgpt" ? "is waiting for you to ask it there" : B(d.bot)?.starts === "check-in" && !B(d.bot).listens ? "is waiting to be picked up" : "will get it in a moment"), started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
   const line = (m) => (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d, m), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
-  const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line(m)), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
+  const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), chips(m.files ?? []), m.to.map(line(m)), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
     : el("div", { class: "theirs" + (m.seen ? "" : " fresh") }, el("p", { class: "s" }, el("strong", {}, name(m.who)), el("span", { class: "m" }, ` · ${[m.agent, when(m.at)].filter(Boolean).join(" · ")}`)), el("div", { class: "read" }, md(m.body)));
-  const box = el("textarea", { id: "say", rows: "1", "aria-label": "Message", placeholder: everyone ? "Write to all bots" : one ? `Write to ${name(one)}` : to.size ? `Write to ${to.size} bots` : "Pick who it goes to" });
+  const box = el("textarea", { id: "say", rows: "1", "aria-label": "Message", placeholder: everyone ? "Ask all bots" : one ? `Ask ${name(one)}` : "Ask bots", onfocus: () => { if (!talk.open) openTalk(); }, onpaste: (e) => { const l = [...(e.clipboardData?.files ?? [])]; if (l.length) { e.preventDefault(); up.add(l); } } });
+  const up = attach(talk.files, again);
   box.value = edits.get("chat") ?? "";
   box.addEventListener("input", () => edits.set("chat", box.value));
-  const go_ = el("button", { class: "ico go", "aria-label": "Send", title: "Send", disabled: !to.size }, icon("send"));
+  const go_ = el("button", { class: "ico go", "aria-label": "Send", title: "Send" }, icon("send"));
   const send = act(async () => {
-    if (!box.value.trim() || go_.disabled && !to.size) return box.focus();
-    const r = await api("say", { text: box.value, to: [...to], agent: one ? talk.agent : "" }), missed = to.size - r.sent;
-    edits.delete("chat"); box.value = ""; talk.low = true; await load();
+    if ((!box.value.trim() && !talk.files.length) || !to.size) { if (!to.size) say("Pick a bot first"); return box.focus(); }
+    if (!up.ready()) return say("Still adding your file. Try again in a moment.");
+    hearing?.stop();
+    const r = await api("say", { text: box.value, to: [...to], agent: one ? talk.agent : "", files: up.ids() }), missed = to.size - r.sent;
+    edits.delete("chat"); box.value = ""; talk.files.length = 0; talk.open = true; talk.low = true; await load();
     if (missed) throw Error("Not every bot could be reached. See the note under your message.");
   });
   // A second press while the first is still going would send it twice.
   let going = false;
-  const once = async (e) => { e.preventDefault(); if (going) return; going = true; go_.disabled = true; await send(); going = false; if (!coarse.matches) $("say")?.focus({ preventScroll: true }); go_.disabled = !to.size; };
+  const once = async (e) => { e.preventDefault(); if (going) return; going = true; go_.disabled = true; await send(); going = false; if (!coarse.matches) $("say")?.focus({ preventScroll: true }); go_.disabled = false; };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse.matches) once(e); });
   const mine = one ? S.agents.filter((a) => a.bot === one).map((a) => a.name).sort() : [];
   const list = el("div", { class: "chat", role: "log", "aria-label": "Messages" }, shown.length ? shown.map(row) : el("p", { class: "m" }, S.chat.length ? "Nothing with them yet." : all.length ? "Pick one bot or all of them, and write. Each one answers here." : "No bot is set up yet. Connect one in Settings."));
-  // One bar, like a chat app: the text on the left, who it goes to and the send button on the right.
-  const form = el("form", { class: "say2", onsubmit: once }, box, el("button", { class: "ico", type: "button", disabled: true, "aria-label": "Attach a file, coming next", title: "Attach a file: coming next" }, icon("plus")),
-    el("div", { class: "say-r" }, people, mine.length > 1 && el("select", { "aria-label": "Which agent", class: "m", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, "Any agent"), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, a))), go_));
-  if (S.chat.some((m) => !m.seen) && !document.hidden) { S.chat.forEach((m) => (m.seen = true)); api("chat-read", {}).catch(() => {}); }
-  return [el("div", { class: "talk-h" }, el("h2", {}, "Chat"), tap("x", "Close", shutTalk)), list, el("div", {}, form, el("p", { class: "m s soon" }, one && !everyone ? B(one).soon : everyone ? "Each one answers on its own. This uses each bot’s plan." : ""))];
+  const fresh = S.chat.filter((m) => !m.seen).length, agents_ = mine.length > 1 && el("select", { "aria-label": "Which agent", class: "m", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, "Any agent"), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, a)));
+  const form = el("form", { class: "pill2", onsubmit: once, ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); up.add([...e.dataTransfer.files]); } }, chips(talk.files, talk.files, again), up.input,
+    el("div", { class: "pill-row" }, tap("plus", "Attach files, up to 5 MB each", up.pick), box, people, Hear && el("button", { class: "ico mic" + (hearing ? " on" : ""), type: "button", "aria-label": hearing ? "Stop dictating" : "Dictate", title: hearing ? "Stop dictating" : "Dictate", "aria-pressed": String(!!hearing), onclick: dictate }, icon("mic")), go_));
+  if (!talk.open) return [fresh > 0 && el("button", { class: "unread2", type: "button", onclick: openTalk }, n(fresh, "new answer")), form];
+  if (fresh && !document.hidden) { S.chat.forEach((m) => (m.seen = true)); api("chat-read", {}).catch(() => {}); }
+  return [el("div", { class: "convo", role: "dialog", "aria-label": "Ask bots" }, el("div", { class: "talk-h" }, el("h2", {}, "Ask bots"), el("div", { class: "tools" }, agents_, tap("x", "Close", shutTalk))), list, el("p", { class: "m s soon" }, one && !everyone ? B(one).soon : everyone ? "Each one answers on its own. This uses each bot’s plan." : "")), form];
 }
-/** Draws the open conversation over the page, and listens for answers while a bot has something of yours. */
+/** Draws the bar and, when it is open, the conversation above it. Listens for answers while a bot has something of yours. */
 function drawTalk() {
   clearTimeout(ears);
-  if (!talk.open || !S) return $("talk")?.remove();
+  if (!S || !S.reach.some((b) => b.can)) return $("talk")?.remove();
   const old = $("talk"), log = old?.querySelector(".chat"), low = talk.low || !log || log.scrollTop + log.clientHeight > log.scrollHeight - 60, was = log?.scrollTop ?? 0, typing = document.activeElement?.id === "say" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  const box = old ?? el("aside", { id: "talk", role: "dialog", "aria-label": "Chat", onkeydown: (e) => { if (e.key === "Escape") { shutTalk(); document.querySelector(".ask")?.focus(); } } });
+  const box = old ?? el("aside", { id: "talk", "aria-label": "Ask bots", onkeydown: (e) => { if (e.key === "Escape" && talk.open) { document.activeElement?.blur(); shutTalk(); } } });
+  box.classList.toggle("open", talk.open);
   box.replaceChildren(...conversation().filter(Boolean));
   if (!old) document.body.append(box);
-  const pill = document.querySelector(".ask")?.getBoundingClientRect();
-  if (pill && innerWidth > 720) Object.assign(box.style, { top: `${Math.max(12, pill.top)}px`, right: `${Math.max(12, innerWidth - pill.right)}px` }); else box.removeAttribute("style");
-  box.querySelector(".chat").scrollTop = low ? 1e9 : was; talk.low = false;
-  if (typing) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
+  if (talk.open) { box.querySelector(".chat").scrollTop = low ? 1e9 : was; talk.low = false; }
+  if (typing && talk.open) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
   const busy = (d) => ["queued", "started"].includes(d.status) && Date.now() - Date.parse(d.at) < 36e5, last = Math.max(0, ...S.chat.flatMap((m) => m.to.map((d) => (busy(d) ? Date.parse(m.at) : 0))));
   if (!last) return;
   const words = (l) => JSON.stringify(l.map(({ seen, ...m }) => m)), again = () => (ears = setTimeout(look, Date.now() - last < 12e4 ? 2000 : 6000));
   const look = async () => {
     let c = S?.chat;
     if (!document.hidden) try { c = await api("chat"); } catch (e) { if (e.gate) return; }
-    if (!S || !talk.open) return;
+    if (!S) return;
     // Redrawn only when something is new, so it never interrupts your typing for nothing.
     if (words(c) === words(S.chat)) return again();
     S.chat = c; drawTalk();
   };
   again();
 }
-document.addEventListener("pointerdown", (e) => { if (talk.open && !$("talk")?.contains(e.target) && !e.target.closest?.(".ask,#toast") && !$("say")?.value.trim()) shutTalk(); });
+document.addEventListener("pointerdown", (e) => { if (talk.open && !$("talk")?.contains(e.target) && !e.target.closest?.("#toast,dialog")) shutTalk(); });
 const V = {
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, all = S.repo ? pieces() : [], you = all.filter((x) => x.col === "you").length;
     for (const k of ["bot", "agent"]) if (pf[k] && !(k === "bot" ? S.bots.some((b) => b.id === pf.bot) : S.agents.some((a) => a.name === pf.agent))) pf[k] = "";
-    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "", S.repo && refresh())];
+    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "")];
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.filter((s) => !s[1]).map(([t, ok, id]) => el("li", {}, el("span", {}, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
     out.push(team(all));
@@ -896,7 +936,7 @@ const V = {
     const rank = { red: 0, run: 1, amber: 2, green: 3, off: 4, ask: 5 }, groups = new Map();
     for (const x of all) { const k = x.agent?.name ?? x.key; groups.set(k, [...(groups.get(k) ?? []), x]); }
     const worst = (l) => Math.min(...l.map((x) => (x.move ? 0 : rank[x.state]))), shown = [...groups].sort(([a, x], [b, y]) => worst(x) - worst(y) || a.localeCompare(b)).flatMap(([, l]) => l);
-    return [head("Schedules", drafts.size ? `${n(drafts.size, "change")} not saved` : "Press a name to see how it works", refresh()), roster(all),
+    return [head("Schedules", drafts.size ? `${n(drafts.size, "change")} not saved` : "Press a name to see how it works"), roster(all),
       el("section", { class: "box wide", id: "who" }, el("div", { class: "ln ln-h s m", "aria-hidden": "true" }, ["Agent", "Run by", "Repeats", "Time, Toronto", ""].map((t) => el("span", {}, t))), shown.map(line))];
   },
 
@@ -905,7 +945,7 @@ const V = {
     if (!jobs.length) return [head("Workflows", "Connect your agents repo in Settings to see how your jobs run.")];
     if (!jobs.some((j) => j.name === wf.one)) wf.one = "";
     const shown = all.filter((g) => !wf.one || g.some((j) => j.name === wf.one));
-    return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" }, refresh(), el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))),
+    return [head("Workflows", "Tap a box to see what is behind it.", el("div", { class: "tools" }, el("button", { class: "btn pri plus", "aria-label": "Add a step", title: "Add a step", onclick: () => stepForm() }, icon("plus")))),
       el("div", { class: "bar picks chips" }, el("select", { "aria-label": "Workflow", onchange: (e) => { wf.one = e.target.value; go("workflows"); } }, el("option", { value: "" }, "All workflows"), jobs.map((j) => j.name).sort().map((x) => el("option", { value: x, selected: wf.one === x }, x)))),
       legend(),
       ...shown.map((g) => {
@@ -924,7 +964,7 @@ const V = {
     const pick = (k, all, show) => { if (!uses(k).includes(rf[k])) rf[k] = ""; return el("select", { "aria-label": all, onchange: (e) => { rf[k] = e.target.value; draw(); } }, el("option", { value: "" }, all), uses(k).map((v) => el("option", { value: v, selected: rf[k] === v }, show(v)))); };
     const picks = el("div", { class: "bar picks pair" }, pick("agent", "All agents", (v) => v), pick("bot", "All bots", name));
     draw();
-    return [head("Reports", el("span", { id: "unread" }, unread()), refresh()), picks, box];
+    return [head("Reports", el("span", { id: "unread" }, unread())), picks, box];
   },
 
   settings() {
@@ -1010,7 +1050,7 @@ const V = {
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
         fold("add-bot", line("Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Add"))))),
       box("repo", "Repos", "Where your agents’ instructions and tasks live. They are only ever read.",
-        S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned), refresh())],
+        S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned))],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
           el("p", { class: "m s" }, "On GitHub, choose Only select repositories, pick each repo above, then give Contents read-only access."), el("div", { class: "bar" }, el("button", { class: "btn pri" }, S.repo ? "Save" : "Connect"), link("https://github.com/settings/personal-access-tokens/new", "Make a token"))))),
       S.queueRepo && box("queues", "Queues", "Where each queue lives. One that lives here updates at once, and no two bots can take the same task.",
@@ -1086,7 +1126,7 @@ function go(to) {
   if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {
-  clearTimeout(poll); S = null; $nav.hidden = true;
+  clearTimeout(poll); S = null; $nav.hidden = true; drawTalk();
   if (setPassword) return $main.replaceChildren(el("div", { class: "gate" }, el("h1", {}, "One thing left"), el("p", { class: "m", style: "margin:8px 0 16px" }, "In Cloudflare, open this Worker’s Settings, then Variables and Secrets. Add a secret called APP_PASSWORD with at least 12 characters, and deploy it."), el("button", { class: "btn pri", onclick: () => location.reload() }, "I’ve done it")));
   const pw = el("input", { type: "password", name: "password", autocomplete: "current-password", "aria-label": "Password", placeholder: "Password", required: true, autofocus: true });
   $main.replaceChildren(el("div", { class: "gate" }, el("h1", {}, "Control Center"), el("form", { onsubmit: act(async () => { await api("sign-in", { password: pw.value }); await load(); }) }, pw, el("button", { class: "btn pri" }, "Sign in"))));
@@ -1108,6 +1148,14 @@ addEventListener("hashchange", () => S && go(location.hash.slice(1)));
 let wide = innerWidth;
 addEventListener("resize", () => { if (innerWidth !== wide) { wide = innerWidth; if (S && ["#schedules", "#workflows", "#overview"].includes(location.hash)) go(location.hash.slice(1)); } });
 let left = 0;
-document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (S && Date.now() - left > 60_000 && !document.activeElement?.matches("input,textarea:not(#say),select")) load(); });
+/** True while you are in the middle of something that redrawing the page would interrupt. */
+const midway = () => document.activeElement?.matches("input,textarea:not(#say),select");
+/** Reads your repos again by itself when you open the app or come back to it, so there is no button for it. A problem shows under Breaks. */
+async function freshen(after) {
+  if (!S?.repo || Date.now() - Date.parse(S.scanned || 0) < after) return;
+  try { await api("refresh", {}); } catch { /* the app records why */ }
+  if (S && !document.hidden && !midway()) await load();
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) left = Date.now(); else if (S && Date.now() - left > 60_000 && !midway()) load().then(() => freshen(3e5)); });
 if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); navigator.serviceWorker.addEventListener("message", (e) => load().then(() => S && go(e.data))); }
-load();
+load().then(() => freshen(6e4));

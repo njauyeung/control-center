@@ -2,6 +2,7 @@
 import { AuthorizationError, CimdFetchError, type OAuthHelpers, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ARCHIVE, Center, type Env, type Result } from "./center.ts";
 import { botAt, botFrom, KEY_PREFIX, toolsFor } from "./bots/index.ts";
+import { BIGGEST } from "./files.ts";
 import { mcp } from "./mcp.ts";
 
 export { Center };
@@ -16,10 +17,23 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** A file goes out as a download, except a plain picture, so nothing in it can run as part of this app. */
+const give = (f: { name: string; type: string; data: Uint8Array } | null) => !f ? json({ error: "That file is gone, or its link has run out." }, 404)
+  : new Response(f.data, { headers: { "Content-Type": /^image\/(png|jpeg|gif|webp)$|^application\/pdf$/.test(f.type) ? f.type : "application/octet-stream", "Content-Disposition": `${/^image\/(png|jpeg|gif|webp)$/.test(f.type) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": "default-src 'none'; sandbox" } });
+
 async function api(request: Request, env: AppEnv, path: string): Promise<Response> {
   const c = center(env), url = new URL(request.url), post = request.method === "POST";
   // Only this app's own page may change anything.
   if (post && request.headers.get("Origin") !== url.origin) return json({ error: "Not allowed." }, 403);
+  // A file comes as it is, not as JSON. Its name is in a header, so it never shows up in an address.
+  if (post && path === "file") {
+    if (!(await c.signedIn(cookie(request)))) return json({ error: "Sign in again.", signIn: true }, 401);
+    if (Number(request.headers.get("Content-Length") ?? 0) > BIGGEST) return json({ error: "That file is over 5 MB." }, 400);
+    let name = ""; try { name = decodeURIComponent(request.headers.get("X-File-Name") ?? ""); } catch { /* an odd name isn't worth losing the file over */ }
+    const r = await c.addFile(name, request.headers.get("Content-Type") ?? "", new Uint8Array(await request.arrayBuffer()));
+    return r.ok ? json(r.value) : json({ error: r.error }, 400);
+  }
   const d: Record<string, any> = post ? await request.json<Record<string, any>>().catch(() => ({})) : {};
   const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
   const out = (r: Result<unknown>) => (r.ok ? json(r.value ?? { ok: true }) : json({ error: r.error }, 400));
@@ -37,6 +51,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "history": try { return json(await c.history(url.searchParams.get("agent") ?? "")); } catch { return json({ error: "The history couldn't be read from GitHub just now." }, 502); }
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
+    case "file": return give(await c.ownFile(url.searchParams.get("id") ?? ""));
     case "push-key": return json({ key: await c.pushKey() });
   }
   else switch (path) {
@@ -131,6 +146,8 @@ const app = {
     if (pathname === "/onedrive/callback") return driveBack(request, env);
     // Open to anyone, because what polls it can't keep a secret. It must stay two numbers.
     if (pathname === "/api/muse/ping" && request.method === "GET") return json(await center(env).ping("muse"));
+    // A bot's private link to one file. The long random part is the key, and it stops working after an hour.
+    if (pathname.startsWith("/files/") && request.method === "GET") return give(await center(env).linkedFile(pathname.split("/")[2] ?? ""));
     if (pathname.startsWith("/api/")) return api(request, env, pathname.slice(5));
     const asset = await env.ASSETS.fetch(request), res = new Response(asset.body, asset);
     res.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");

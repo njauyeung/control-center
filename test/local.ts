@@ -40,7 +40,7 @@ export async function start(tarball: Buffer | ((url: string) => Buffer | null), 
     if (set) cookie = set.split(";")[0];
     return { status: r.status, body: (await r.json()) as any };
   };
-  return { mf, url, sent, call };
+  return { mf, url, sent, call, cookie: () => cookie };
 }
 
 /** Connects the way Claude does: register, ask the owner, swap the code for a key. */
