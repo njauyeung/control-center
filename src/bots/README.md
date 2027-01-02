@@ -33,6 +33,7 @@ Tools are defined once in `../tools.ts`. A bot's `index.ts` lists the ones it se
 | `get_work` (collect due jobs, schedule changes and answers to queue items, once each) | No | Yes | No | Yes | Built |
 | `reply` (answer what the owner wrote on the Chat page) | Yes | Yes | Yes | Yes | Built |
 | `onedrive_…` (ChatGPT only: find, read, save and move files) | No | No | No | No | Built |
+| `report_usage` (how much of each plan is used, read from the usage pages) | Yes | No | Yes | No | Built |
 | `save_job` (suggest a job, saved switched off) | Yes | No | No | No | Built |
 
 ## Who takes schedules

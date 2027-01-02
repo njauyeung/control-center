@@ -9,7 +9,8 @@ export const duet: Adapter = {
   signsInFrom: [],
   // The doorbell, for when its call isn't open.
   connect: { urlLabel: "Fire URL", keyLabel: "Token", check, wake },
-  tools: ["wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
+  usage: { page: "https://claude.ai/settings/usage", find: "On the same page as Claude, read only the Claude Duet credit. Put the amounts in detail." },
+  tools: ["wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "report_usage", "list_agents", "get_agent", "get_health"],
   // The message that makes Everything listen is in channels.ts, with the rest of the wording.
   setup: { doorbell: DOORBELL },
 };

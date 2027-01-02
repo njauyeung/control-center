@@ -13,6 +13,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `chat.ts` keeps what the owner and the bots write to each other.
 - `ping.ts` is the doorbell for bots that can't be woken.
 - `events.ts` wakes bots that sign up for events over the connector.
+- `usage.ts` keeps how much of each bot's plan is used.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -79,6 +80,14 @@ Dots signs up for one event, `work.waiting`, through the connector (MCP Events).
 - ChatGPT acts on two an hour. A third is held until the hour allows it, by the same alarm that starts jobs, so nothing is sent that would be ignored.
 - Only the newest sign-up rings. An address that answers 410 is forgotten.
 - OpenAI follows a draft of the spec, so the `events` capability and the error codes are the draft's. All of it is in `events.ts`.
+
+## Plan usage
+
+No vendor tells other apps how much of a plan is left. So **Refresh usage** starts one Claude run, which opens each bot's usage page in the owner's own Chrome and sends what it reads with `report_usage`. The page's address is `usage` in that bot's folder.
+
+- It runs only when the owner presses the button, because it uses some of the plan itself. One run reads every page, so no other bot is woken.
+- It needs Chrome open, with the Claude extension, and signed in to each site. A page that can't be read keeps its last numbers and says why.
+- The countdown runs in the page. Once a limit has reset, its old number is hidden until the next reading.
 
 ## Rules and fixes
 

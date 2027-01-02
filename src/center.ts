@@ -13,6 +13,7 @@ import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
 import { type Ask, OneDrive } from "./onedrive.ts";
 import { BOT_LANE, type Change, checkChanges, FIXES, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
+import { askUsage, Usage, USAGE, USAGE_WAIT } from "./usage.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -58,6 +59,7 @@ export const ARCHIVE = "archive";
 export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
   private chat!: Chat;
+  private usage!: Usage;
   private bell!: Doorbell;
   private ears!: Subscribers;
   private drive = new OneDrive({ get: (k) => this.get(k), set: (k, v) => this.set(k, v) }, (why) => this.notify("problems", "OneDrive disconnected", why, "settings"));
@@ -91,6 +93,7 @@ export class Center extends DurableObject<Env> {
       create table if not exists tries(who text not null, at integer not null);
     `);
     this.chat = new Chat((q, ...a) => this.sql(q, ...a));
+    this.usage = new Usage((q, ...a) => this.sql(q, ...a));
     // A bot this app learned about later is added to the ones already here.
     for (const b of BOTS) this.sql("insert or ignore into bots(id, name, kind, home, pos) values(?,?,'',?,(select coalesce(max(pos), -1) + 1 from bots))", b.id, b.name, b.home);
     // The first version had one Claude task for messages. It becomes the runner once its instructions are updated.
@@ -351,6 +354,7 @@ export class Center extends DurableObject<Env> {
       onedrive: { ...this.drive.status(), bots: BOTS.filter((b) => b.tools.some((t) => t.startsWith("onedrive_"))).map((b) => b.name) },
       moves: this.latest().filter((m) => m.status !== "cancelled").map((m) => ({ ...m, sent: this.one("select status, note, at from changes where id = ?", m.change) ?? null })), logins: this.logins(s), slots: Object.fromEntries(s.agents.filter((x) => x.home).map((x) => [x.name, slotsOf(x.runs)])),
       steps: this.steps(jobs), chat: this.chat.list(), reach: this.reach(),
+      usage: { readings: this.usage.list(), asking: this.readingUsage(), pages: BOTS.filter((b) => b.usage).map((b) => b.id) },
       reports: this.sql("select id, at, bot, agent, title, seen from reports order by at desc limit 300"),
       tasks: this.tasks(), decided: [...this.work.closed("you"), ...(q?.decided ?? [])], done: [...this.work.closed("bots"), ...(q?.done ?? [])],
       homes: this.homes(q), archived: this.get<string>("archived") ?? "", archiveKey: !!this.one("select 1 from keys where bot = ?", ARCHIVE),
@@ -868,6 +872,30 @@ export class Center extends DurableObject<Env> {
       await this.post(bot, bot === "duet" ? HUB : "", "logins", "Logins", "logins", (id) => this.tell("logins", { id, bot, logins: needList([...needs].map(([app, write]) => ({ app, write }))) }));
       return null;
     });
+  }
+
+  // Plan usage -----------------------------------------------------------------------
+
+  private readingUsage(): boolean { return !!this.one("select 1 from job_runs where job = ? and status = 'started' and at > ?", USAGE, new Date(Date.now() - USAGE_WAIT * MINUTE).toISOString()); }
+  /** One Claude run reads every bot's usage page. Only the owner's button starts it, because the run itself uses some of the plan. */
+  async askUsage(): Promise<Result<null>> {
+    return this.wrap(async () => {
+      this.ready("claude");
+      if (this.readingUsage()) throw new UserError("Claude is already checking. It takes a minute or two.");
+      const pages = BOTS.flatMap((b) => (b.usage ? [{ bot: b.id, name: b.name, ...b.usage }] : []));
+      await this.start({ id: USAGE, name: "Check usage", bot: "claude", model: "sonnet", on: false, origin: "", when: checkWhen({}), context: "", instructions: askUsage(pages) }, "you");
+      return null;
+    });
+  }
+  /** Claude reads everyone's page, so it may report for any bot. Any other bot only for itself. */
+  reportUsage(caller: string, list: Row[]): string {
+    const known = this.bots().map((b) => b.id);
+    return list.map((d) => {
+      if (!known.includes(d.bot)) return `${d.bot}: not saved. There is no bot with that name.`;
+      if (caller !== "claude" && caller !== d.bot) return `${d.bot}: not saved. You can only report your own.`;
+      const wrong = this.usage.save(d);
+      return `${d.bot}: ${wrong ? `not saved. ${wrong}` : "saved."}`;
+    }).join("\n");
   }
 
   // Work that bots collect ---------------------------------------------------------
@@ -1408,6 +1436,7 @@ export class Center extends DurableObject<Env> {
     if (BOTS.some((b) => b.id === id)) return;
     for (const j of this.jobs().filter((x) => x.bot === id)) this.sql("update jobs set data = ?, next = 0 where id = ?", JSON.stringify({ ...this.job(j.id), bot: "claude", on: false }), j.id);
     for (const t of ["keys", "seen", "routines", "links", "changes", "fits", "access"]) this.sql(`delete from ${t} where bot = ?`, id);
+    this.usage.drop(id);
     this.sql("delete from bots where id = ?", id);
     this.countPickers();
   }
@@ -1498,6 +1527,11 @@ export class Center extends DurableObject<Env> {
     if (!r.job) {
       if (status === "ok") { this.sql("insert into links values(?,'','',?) on conflict(bot) do update set tested = excluded.tested", r.bot, now()); if (claude) this.set("runner-version", RUNNER_VERSION); }
       await this.notify(status === "ok" ? "replies" : "problems", status === "ok" ? `${who} is ready` : `The ${who} test failed`, summary, "settings");
+      return "Recorded.";
+    }
+    if (r.job === USAGE) {
+      // The numbers came by themselves. Only a failure is worth an alert, and it is no job's problem.
+      if (status !== "ok") await this.notify("problems", "Claude couldn't read your usage", summary || "Try again in a few minutes.", "overview");
       return "Recorded.";
     }
     if (r.job === CHAT) {
