@@ -41,7 +41,7 @@ const when = (t) => (t ? new Date(t).toLocaleString([], { weekday: "short", mont
 const n = (c, w) => `${c.toLocaleString()} ${w}${c === 1 ? "" : "s"}`;
 const web = (u) => /^https?:\/\//.test(u || ""), B = (id) => S.bots.find((b) => b.id === id), name = (id) => B(id)?.name || id;
 const dot = (c) => el("span", { class: "dot " + c, "aria-hidden": "true" });
-const head = (t, sub, ...right) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, t), sub && el("p", { class: "m" }, sub)), right);
+const head = (t, sub, ...right) => el("div", { class: "hd" }, el("div", {}, el("h1", {}, t), sub && el("p", { class: "m" }, sub)), el("div", { class: "tools" }, right, S && askBar()));
 const link = (u, t) => el("a", { class: "btn", href: u, target: "_blank", rel: "noreferrer" }, t);
 const copy = (t, label) => el("button", { class: "btn", type: "button", onclick: act(() => navigator.clipboard.writeText(t), "Copied") }, label);
 /** Related things share one box. */
@@ -150,7 +150,7 @@ function card(i) {
   if (text) { tally(); text.addEventListener("input", tally); }
   const quick = [tap("check", { jobs: "Apply for me" }[i.agent] ?? "Approve", send("approve", "Added to Pending"), "yes"), w.manual && tap("pencil", "I applied myself", send("manual", "Added to Pending"))];
   return el("article", { class: "card" }, el("div", { class: "top" }, el("div", {}, job ? el("h3", {}, dot(i.rag), out(a.url, a.role || i.title)) : name, sub, !job && many && i.sentBy && el("p", { class: "m s" }, `Sent by ${whose({ bot: i.sentBy })}`)), el("div", { class: "acts" }, box ? bin : [quick, w.how === "check" && !reel ? tap("x", "Delete", send("skip", "Added to Pending")) : bin])),
-    i.expires && el("p", { class: "m s" }, expiry(i.expires)), told, i.check && !reel && el("p", { class: "note" }, i.check),
+    i.expires && el("p", { class: "m s" }, expiry(i.expires)), told, (reel ? i.blocked : i.check) && el("p", { class: "note" }, reel ? i.blocked : i.check),
     p && [postText(p, a.url, "more-" + key), el("div", { class: "stats m s" }, x ? [st.replies != null && el("span", {}, icon("reply"), st.replies.toLocaleString()), st.likes != null && el("span", {}, icon("heart"), st.likes.toLocaleString())] : [st.reactions != null && el("span", {}, n(st.reactions, "reaction")), st.comments != null && el("span", {}, n(st.comments, "comment"))])],
     job && [about && el("p", {}, about), el("dl", { class: "facts s" }, facts.map(([k, v]) => [el("dt", { class: "m" }, k), el("dd", {}, v)])),
       web(a.folder) && el("div", { class: "bar" }, link(a.folder, "Documents"))],
@@ -240,10 +240,10 @@ function switchSheet(a, to = a.bot, plan = slots(a)) {
 /** Where a switch has got to, and what you can do about it. */
 function moveLine(m) {
   const was = name(m.from), next = name(m.to), step = (what, done) => change("switch-step", { id: m.id, what }, done), asked = m.sent?.status, off = ["failed", "waiting"].includes(asked);
-  const [c, text] = m.status === "checking" ? [asked === "failed" ? "red" : "amber", asked === "failed" ? `${next} never answered. Cancel and try again` : `1 of 2: ${next} is getting ready. ${was} still runs it`] : m.status === "notes" ? ["red", `${next} wrote how it will run this. Approve it in Queue and the switch goes on`]
+  const [c, text] = m.status === "checking" ? [asked === "failed" ? "red" : "amber", asked === "failed" ? `${next} never answered. Cancel and try again` : `1 of 2: ${next} is getting ready. ${was} still runs it`] : m.status === "notes" ? ["red", `${next} wrote how it will run this. Approve it and the switch goes on`]
     : m.status === "stopping" ? [off || !m.change ? "red" : "amber", m.note || (off ? `${was} didn’t confirm: ${m.sent.note}` : `2 of 2: waiting for ${was} to switch its own schedule off`)] : ["red", `Didn’t move to ${next}. ${m.note}`];
   return el("div", { class: "move" }, el("p", { class: "s" }, dot(c), text), el("div", { class: "bar" },
-    m.status === "notes" && el("button", { class: "btn", type: "button", onclick: () => { q.agent = "agent-fixes"; open.add("q-agent-fixes"); leave("queue"); } }, "Open Queue"),
+    m.status === "notes" && el("button", { class: "btn", type: "button", onclick: () => review("agent-fixes") }, "Open it"),
     m.status === "stopping" && !m.change && el("button", { class: "btn", type: "button", onclick: step("go", "Switched") }, "It’s off"),
     m.status === "stopping" && m.change && [off && el("button", { class: "btn", type: "button", onclick: step("again", "Asked again") }, "Ask again"), el("button", { class: "btn", type: "button", onclick: (e) => confirm(`Move it now? If ${was}’s own schedule is still on, ${m.agent} could run twice. ${was} still gets the message to stop.`) && step("go", "Switched")(e) }, "Don’t wait")],
     el("button", { class: "btn", type: "button", onclick: step("cancel", m.status === "blocked" ? "Cleared" : "Cancelled") }, m.status === "blocked" ? "OK" : "Cancel")));
@@ -358,7 +358,7 @@ const entryLink = (id) => S.prefsRepo && link(`https://github.com/${S.prefsRepo}
 /** One line of the preference log. Undecided ones are answered in the queue. */
 function prefRow(e) {
   return lazy("log-" + e.id, cell(el("h3", {}, dot({ pending: "amber", approved: "green" }[e.status] ?? ""), e.name), el("p", { class: "m s" }, [{ pending: "Not decided", approved: "Permanent" }[e.status] ?? e.status, [e.bot, e.sub].filter(Boolean).join(", "), e.task].filter(Boolean).join(" · ")), e.description && el("p", { class: "s" }, e.description)),
-    () => el("div", { class: "in" }, entryText(e), el("div", { class: "bar" }, S.queue.some((i) => i.agent === "preferences" && i.id === e.id) && el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: "preferences", from: "", rag: "" }); open.add("q-preferences"); go("queue"); scrollTo(0, 0); } }, "Decide in the queue"), entryLink(e.id))));
+    () => el("div", { class: "in" }, entryText(e), el("div", { class: "bar" }, S.queue.some((i) => i.agent === "preferences" && i.id === e.id) && el("button", { class: "btn pri", type: "button", onclick: () => { review("preferences"); } }, "Decide in the queue"), entryLink(e.id))));
 }
 /** One file's edit, like a pull request: lines that go, then lines that come. Lines that stay the same at either end are left plain. */
 function diff(c) {
@@ -466,6 +466,11 @@ function map(jobs) {
   return flow;
 }
 /** A sheet over the page. It closes with its button, Escape or a tap outside. */
+function listSheet(title, sub, body, wide = true) {
+  const box = el("div", { class: "fill" }), d = sheet(title, sub, box), draw = () => box.replaceChildren(...[body()].flat(3).filter(Boolean));
+  if (wide) d.classList.add("roomy");
+  draw(); d.redraw = draw; return d;
+}
 function sheet(title, sub, ...body) {
   $("sheet")?.remove();
   const d = el("dialog", { id: "sheet", "aria-label": title, onclose: () => d.remove(), onclick: (e) => e.target === d && d.close() }, el("div", {}, el("div", { class: "top" }, el("div", {}, el("h2", {}, title), sub && el("p", { class: "m s" }, sub)), tap("x", "Close", () => d.close())), body));
@@ -480,7 +485,7 @@ function about(kind, j, one = "") {
   const list = (rows) => el("ul", { class: "things" }, rows.map((r) => el("li", {}, r)));
   const jump = (x) => { const o = jobs.find((k) => k.name === x); return o ? el("button", { class: "jump", type: "button", onclick: () => about("agent", o) }, x) : x; };
   if (kind === "start") return sheet(j.start.title, j.name, el("p", {}, j.start.sub || (j.step ? "This step is only a plan so far. Make it a job to give it a time." : "It has no schedule. It runs when you ask its bot.")), j.ran && el("p", { class: "m s" }, `Last ran ${when(j.ran)}`), el("div", { class: "bar" }, j.step && !j.step.job ? makeJob(j.step) : el("button", { class: "btn pri", type: "button", onclick: () => leave("schedules") }, "Open schedules")));
-  if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(q, { agent: S.queue.some((i) => i.agent === j.name) ? j.name : "", from: "", rag: "" }); if (q.agent) open.add("q-" + q.agent); leave("queue"); } }, "Open the queue")));
+  if (kind === "ask") return sheet("You approve", j.name, el("p", {}, j.queue ? `${n(j.queue, "item")} waiting for your answer.` : "Nothing is waiting right now."), j.writes.some((w) => w.asks) && el("p", {}, el("span", { class: "m" }, "Only after your yes: "), j.writes.filter((w) => w.asks).map((w) => w.name).join(", ")), el("div", { class: "bar" }, el("button", { class: "btn pri", type: "button", onclick: () => (waiting().some((i) => i.agent === j.name) ? review(j.name) : leave("overview")) }, "Open the queue")));
   if (kind === "file") { const f = j.files.find((x) => x.path === one), rest = jobs.filter((o) => o.name !== j.name && o.files.some((x) => x.path === f.path)).map((o) => o.name); return sheet(f.name, `Read by ${j.name}`, el("p", {}, f.use), el("p", { class: "m s" }, f.path), also("Also read by", rest), !f.lost && S.repo && el("div", { class: "bar" }, link(`https://github.com/${S.repo}/blob/main/${f.path}`, "Open on GitHub"))); }
   if (kind === "read") return sheet("Reads", j.name, list([...(one ? [] : j.after).map((x) => [el("h3", {}, jump(x)), el("p", { class: "s" }, "The result of this job")]), ...j.reads.filter((r) => !one || r.name === one).map((r) => [el("h3", {}, r.name), r.use && el("p", { class: "s" }, r.use), also("Also read by", others("reads", r.name)), also("Written by", others("writes", r.name))])]));
   if (kind === "write") { const on = one ? [] : jobs.filter((o) => o.after.includes(j.name)); return sheet("Results", j.name, list([...j.writes.filter((w) => !one || w.name === one).map((w) => [el("h3", {}, w.name), w.asks && el("p", { class: "note" }, "Only after your approval"), w.use && el("p", { class: "s" }, w.use), also("Also written by", others("writes", w.name))]), ...on.map((o) => [el("h3", {}, jump(o.name)), el("p", { class: "s" }, "Carries on from this job")])]), el("div", { class: "bar" }, j.writes.some((w) => w.name === "Reports tab" && (!one || one === w.name)) && el("button", { class: "btn pri", type: "button", onclick: () => { Object.assign(rf, { agent: "", bot: "" }); leave("reports"); } }, "Open reports"), next)); }
@@ -515,6 +520,15 @@ function stepForm(s = null, from = []) {
 }
 /** One part of the queue. Its colour and icon say who it waits for. */
 const lane = (id, kind, ic, title, count, ...kids) => el("section", { id, class: `box lane k-${kind}` }, el("header", {}, icon(ic), el("div", {}, el("h2", {}, title)), el("b", { class: "count" }, count.toLocaleString())), kids);
+/** Everything one agent is waiting on you for, ready to answer. The list shortens as you go. */
+function review(a, first = "") {
+  const mine = () => waiting().filter((i) => i.agent === a), all = mine(), l0 = all[0];
+  listSheet(a, l0 ? [`Sent by ${[...new Set(all.map((i) => name(i.sentBy)))].join(" and ")}`, l0.words.means].filter(Boolean).join(". ") : "", () => {
+    const l = mine().sort((x, y) => (y.id === first) - (x.id === first) || (x.rag !== "red") - (y.rag !== "red"));
+    if (!l.length) return el("p", { class: "m" }, "All answered. Your answers are in Pending until you send them.");
+    return [!l[0].can && el("p", { class: "note" }, `To answer these from here, set up ${name(l[0].bot)} in Settings.`), el("div", { class: "box flat" }, l.map(a === "preferences" || a === "agent-fixes" ? prefCard : card))];
+  });
+}
 /** Everything a bot has sent you to decide. */
 function forYou() {
   const box = el("div"), draw = () => {
@@ -575,69 +589,101 @@ function finished() {
   const log = (id, title, l) => lazy(id, cell(el("h3", {}, title), el("p", { class: "m s" }, l.length ? n(l.length, "item") : "Nothing yet")), () => el("div", {}, l.map(row)));
   return lane("finished", "write", "check", "Finished", S.decided.length + S.done.length, log("log-you", "Human Approval", S.decided), log("log-bots", "Bot To Bot", S.done));
 }
-/** The board: every piece of work once, in the stage it has really reached. Nothing is dragged, because a card moves when the work does. */
-const bf = { bot: "", agent: "" };
-const STAGE = [["pick", "To pick up", "A bot left it for another", "start"], ["work", "Being worked on", "A bot has it now", "agent"], ["you", "Needs you", "Waiting for your answer", "ask"], ["sent", "Answered", "On its way back to the bot", "file"], ["stuck", "Blocked", "Can’t move until something changes", "stop"], ["done", "Done", "The last 7 days", "write"]];
-function cards() {
-  const out = [], put = (stage, c) => out.push({ stage, ...c }), next = (a) => S.agents.filter((x) => x.flow?.after?.includes(a)).map((x) => x.name), old = Date.now() - 7 * 864e5;
-  for (const i of S.queue) {
-    const a = i.answer, st = a?.status, base = { key: `q/${i.agent}/${i.id}`, title: i.title, agent: i.agent, bot: i.bot || i.sentBy, by: i.sentBy, item: i, then: next(i.agent), at: a?.at ?? i.added };
-    if (st === "held" || st === "queued") put("sent", { ...base, note: st === "held" ? "Not sent yet. It’s in Pending" : `Waiting for ${name(i.bot)}`, tone: st === "held" ? "amber" : "" });
-    else if (st === "started") put("work", { ...base, note: "Carrying out your answer", tone: "green" });
-    else if (st === "failed") put("stuck", { ...base, note: a.result || "It didn’t work", tone: "red" });
-    else if (i.blocked) put("stuck", { ...base, note: i.blocked, tone: "red" });
-    else put("you", { ...base, note: st === "waiting" ? a.result : [i.check, i.expires && expiry(i.expires)].filter(Boolean).join(" · "), tone: i.rag });
-  }
+/** What the pipeline shows. The cards at the top pick a bot or an agent. */
+const pf = { bot: "", agent: "" };
+/**
+ * Every piece of work once, in one of four places. It moves when the work does: you answer, it waits in Pending, a bot
+ * works on it, and it is finished or comes back to you.
+ */
+function pieces() {
+  const out = [], put = (at, x) => out.push({ col: at, ...x }), old = Date.now() - 7 * 864e5, next = (a) => S.agents.filter((x) => x.flow?.after?.includes(a)).map((x) => x.name);
+  for (const i of waiting()) put("you", { title: i.title, agent: i.agent, bot: i.bot || i.sentBy, item: i, tone: i.blocked || i.answer?.status === "failed" ? "red" : i.rag, at: i.added, note: i.answer ? i.answer.result : i.blocked || [i.check, i.expires && expiry(i.expires)].filter(Boolean).join(" · "), then: next(i.agent) });
+  for (const d of S.pending) put("pending", { title: d.title, agent: d.agent, bot: d.bot, answer: d, tone: d.status === "held" ? "new" : d.status === "started" ? "green" : "amber", at: d.at, note: d.status === "held" ? `${d.said}, not sent yet` : d.status === "started" ? `${name(d.bot)} is doing it` : `Waiting for ${name(d.bot)}` });
   for (const t of S.tasks) {
-    const to = agent(t.to), base = { key: `t/${t.to}/${t.id}`, title: t.title, agent: t.to, bot: t.startedBy || to?.bot || "", by: t.sentBy, from: t.from, task: t, then: next(t.to), at: t.started || t.added }, hours = (Date.now() - Date.parse(t.started || t.added)) / 36e5;
-    if (t.started) put(hours > 6 ? "stuck" : "work", { ...base, note: hours > 6 ? "Started, and nothing heard since" : "", tone: hours > 6 ? "red" : "green" });
-    else if (to && !to.picks) put("stuck", { ...base, note: `${t.to} isn’t set up to pick up work from other bots`, tone: "red" });
-    else put("pick", { ...base, note: hours > 72 ? "Nobody has picked it up in 3 days" : t.expires ? expiry(t.expires) : "", tone: hours > 72 ? "amber" : "" });
+    const to = agent(t.to), hours = (Date.now() - Date.parse(t.started || t.added)) / 36e5, stuck = t.started ? hours > 6 : to && !to.picks;
+    put("bots", { title: t.title, agent: t.to, bot: t.startedBy || to?.bot || "", from: t.from, task: t, tone: stuck ? "red" : t.started ? "green" : hours > 72 ? "amber" : "", at: t.started || t.added, note: t.started ? (stuck ? "Started, and nothing heard since" : `${name(t.startedBy)} is doing it`) : stuck ? `${t.to} can’t pick up work from other bots yet` : hours > 72 ? "Nobody has picked it up in 3 days" : "Waiting to be picked up" });
   }
-  for (const m of S.moves.filter((x) => x.status !== "done")) put(m.status === "blocked" || ["failed", "waiting"].includes(m.sent?.status) || (m.status === "stopping" && !m.change) ? "stuck" : m.status === "notes" ? "you" : "work", { key: `m/${m.id}`, title: `Move ${m.agent} to ${name(m.to)}`, agent: m.agent, bot: m.status === "checking" ? m.to : m.from, move: m, then: [], at: m.at, note: m.note || { checking: `${name(m.to)} is getting ready`, notes: "Approve its instructions in Queue", stopping: `Waiting for ${name(m.from)} to stop` }[m.status], tone: m.status === "blocked" || m.status === "notes" ? "red" : "amber" });
-  for (const r of S.jobRuns.filter((x) => x.job && !/^(ask|fix):/.test(x.job) && ["started", "queued"].includes(x.status))) put(r.status === "started" ? "work" : "pick", { key: `r/${r.id}`, title: r.name, agent: r.name, bot: r.bot || "claude", run: r, then: next(r.name), at: r.at, note: r.status === "started" ? "Running now" : "Waiting to be collected", tone: r.status === "started" ? "green" : "" });
-  for (const [n_, r] of [...S.decided, ...S.done].entries()) if (Date.parse(r.day + "T12:00") > old) put("done", { key: `d/${n_}`, title: r.title, agent: r.to || r.from, bot: r.by || r.sentBy, by: r.sentBy, from: r.to ? r.from : "", then: [], closed: r, at: r.day + "T12:00", note: r.outcome ? r.outcome[0].toUpperCase() + r.outcome.slice(1) : "", tone: ["approved", "done", "done by hand"].includes(r.outcome) ? "green" : r.outcome === "couldn't do" ? "red" : "" });
+  for (const m of S.moves.filter((x) => x.status !== "done")) put(m.status === "notes" ? "you" : "bots", { title: `Move ${m.agent} to ${name(m.to)}`, agent: m.agent, bot: m.status === "checking" ? m.to : m.from, move: m, tone: ["blocked", "notes"].includes(m.status) ? "red" : "amber", at: m.at, note: m.note || { checking: `${name(m.to)} is getting ready`, notes: "Approve its instructions", stopping: `Waiting for ${name(m.from)} to stop` }[m.status] });
+  for (const r of S.jobRuns.filter((x) => x.job && !/^(ask|fix):/.test(x.job) && ["started", "queued"].includes(x.status))) { const a = S.jobs.find((j) => j.id === r.job); put("bots", { title: r.name, agent: (a && agentOf(a)?.name) || r.name, bot: r.bot || "claude", run: r, tone: r.status === "started" ? "green" : "", at: r.at, note: r.status === "started" ? "Running now" : `Waiting for ${name(r.bot)}` }); }
+  for (const r of [...S.decided, ...S.done]) if (Date.parse(r.day + "T12:00") > old) put("done", { title: r.title, agent: r.to || r.from, bot: r.by || r.sentBy, from: r.to ? r.from : "", closed: r, tone: ["approved", "done", "done by hand"].includes(r.outcome) ? "green" : r.outcome === "couldn't do" ? "red" : "", at: r.day + "T12:00", note: [r.outcome && r.outcome[0].toUpperCase() + r.outcome.slice(1), day(r.day + "T12:00")].filter(Boolean).join(", ") });
   return out;
 }
-/** Where one piece of work came from, where it is, and where it goes next. */
-function cardSheet(c) {
-  const where = STAGE.find((s) => s[0] === c.stage)[1], i = c.item, t = c.task;
-  const path = [c.from && [c.from, agent(c.from)?.bot || c.by], [c.agent, c.bot], i && ["You", ""], ...c.then.map((a) => [a, agent(a)?.bot])].filter(Boolean), here = c.stage === "you" || c.stage === "sent" ? "You" : c.agent;
-  const toQueue = () => { Object.assign(q, { agent: i.agent, from: "", rag: "" }); open.add("q-" + i.agent); leave("queue"); $("for-you")?.scrollIntoView(); };
-  sheet(c.title, where, el("div", { class: "route steps2" }, path.map(([a, b], n_) => [n_ > 0 && icon("link"), el("span", { class: a === here ? "at" : "" }, a, b && el("span", { class: "m" }, ` ${name(b)}`))])),
-    c.note && el("p", { class: c.stage === "stuck" ? "err" : "" }, c.note), (i?.action || t?.action) && el("p", {}, i?.action || t.action), i?.draft && el("pre", {}, i.draft), t?.notes && md(t.notes), c.closed?.result && el("p", {}, c.closed.result), c.run?.summary && el("p", {}, c.run.summary),
-    el("p", { class: "m s" }, `${c.stage === "done" ? "Finished" : "Here since"} ${day(c.at.length === 10 ? c.at + "T12:00" : c.at)}`),
-    el("div", { class: "bar" }, i && el("button", { class: "btn pri", type: "button", onclick: () => (c.stage === "sent" ? (leave("queue"), $("pending")?.scrollIntoView()) : toQueue()) }, c.stage === "sent" ? "Open Pending" : c.stage === "work" ? "Open Queue" : "Answer it"), c.move && el("button", { class: "btn pri", type: "button", onclick: () => { leave("schedules"); $("who")?.scrollIntoView(); } }, "Open Schedules"), t && el("button", { class: "btn pri", type: "button", onclick: () => { open.add(`t-${t.to}/${t.id}`); leave("queue"); $("bot-to-bot")?.scrollIntoView(); } }, "Open it in Queue"), web(i?.link || t?.link) && link(i?.link || t.link, "Open link")));
+/** What is behind one piece: where it came from, where it is and where it goes next. */
+function pieceSheet(x) {
+  if (x.item) return review(x.agent, x.item.id);
+  const t = x.task, d = x.answer, path = [x.from && [x.from, agent(x.from)?.bot], [x.agent, x.bot], ...S.agents.filter((a) => a.flow?.after?.includes(x.agent)).map((a) => [a.name, a.bot])].filter(Boolean);
+  const then = (label, sure, url, body, done) => el("button", { class: "btn", type: "button", onclick: act(async () => { if (sure && !confirm(sure)) return; await api(url, body); $("sheet")?.close(); await load(); say(done); }) }, label);
+  sheet(x.title, x.note, path.length > 1 && el("div", { class: "route" }, path.map(([a, b], k) => [k > 0 && icon("link"), el("span", { class: a === x.agent ? "at" : "" }, a, b && el("span", { class: "m" }, ` ${name(b)}`))])),
+    t?.action && el("p", {}, t.action), t?.notes && md(t.notes), d?.text && el("pre", {}, d.text), d?.note && el("p", {}, `“${d.note}”`), x.closed?.result && el("p", {}, x.closed.result), x.move && moveLine(x.move),
+    el("p", { class: "m s" }, `${x.col === "done" ? "Finished" : "Since"} ${day(x.at.length === 10 ? x.at + "T12:00" : x.at)}`),
+    el("div", { class: "bar" }, web(t?.link) && link(t.link, "Open link"), d && d.status !== "started" && then("Take it back", "", "undecide", { id: d.id }, "Back with you"),
+      d?.status === "started" && Date.now() - Date.parse(d.at) > 108e5 && then("Put back", `${name(d.bot)} picked this up but never reported back. It may already have done it, so check first. Put it back?`, "undecide", { id: d.id }, "Back with you"),
+      t?.here && t.started && then("Put back", `Let another run start “${t.title}”? ${name(t.startedBy)} may already have done part of it, so check first.`, "task-back", { agent: t.to, id: t.id }, "Put back"), t?.here && then("Cancel it", `Cancel “${t.title}”? No bot will do it.`, "task-cancel", { agent: t.to, id: t.id }, "Cancelled")));
 }
-function board() {
-  const all = cards(), names = (k) => [...new Set(all.map((c) => c[k]).filter(Boolean))].sort();
-  for (const k of ["bot", "agent"]) if (bf[k] && !names(k).includes(bf[k])) bf[k] = "";
-  const hit = all.filter((c) => (!bf.bot || c.bot === bf.bot) && (!bf.agent || c.agent === bf.agent)), pick = (k, label, show) => el("select", { "aria-label": label, onchange: (e) => { bf[k] = e.target.value; go("board"); } }, el("option", { value: "" }, label), names(k).map((v) => el("option", { value: v, selected: v === bf[k] }, show(v))));
-  const one = (c) => el("button", { class: "tile", type: "button", onclick: () => cardSheet(c) }, el("strong", {}, dot(c.tone), c.title), c.note && el("span", { class: "s" + (c.stage === "stuck" ? " err" : " m") }, c.note), el("span", { class: "m s" }, [c.from && `from ${c.from}`, name(c.bot)].filter(Boolean).join(" · ")));
-  const rank = { red: 0, amber: 1 }, col = ([id, title, sub, k]) => {
-    const mine = hit.filter((c) => c.stage === id), by = new Map();
-    for (const c of mine) by.set(c.agent, [...(by.get(c.agent) ?? []), c]);
-    return el("section", { class: `col k-${k}${mine.length ? "" : " empty"}`, "aria-label": title }, el("header", {}, el("h2", {}, title), el("b", { class: "count" }, mine.length.toLocaleString()), el("p", { class: "m s" }, sub)),
-      [...by].sort((a, b) => b[1].filter((c) => c.tone === "red").length - a[1].filter((c) => c.tone === "red").length || b[1].length - a[1].length).map(([a, l]) => {
-        l.sort((x, y) => (rank[x.tone] ?? 2) - (rank[y.tone] ?? 2) || (id === "done" ? y.at.localeCompare(x.at) : x.at.localeCompare(y.at)));
-        const more = "b-" + id + a, show = open.has(more) ? l : l.slice(0, 3);
-        return el("div", { class: "pile" }, el("p", { class: "s pile-t" }, el("strong", {}, a), el("span", { class: "m" }, l.length.toLocaleString())), show.map(one), l.length > 3 && el("button", { class: "more s", type: "button", onclick: () => { open.has(more) ? open.delete(more) : open.add(more); go("board"); } }, open.has(more) ? "Show fewer" : `Show all ${l.length}`));
-      }), !mine.length && el("p", { class: "m s none" }, "Nothing here"));
+/** One piece of work. Anything waiting for you can be approved without opening it. */
+function tile(x) {
+  const i = x.item, quick = i && i.can && !i.blocked && !["preferences", "agent-fixes"].includes(i.agent);
+  return el("article", { class: `tile2${x.col === "done" ? " past" : ""}` }, el("button", { class: "t-open", type: "button", onclick: () => pieceSheet(x) }, el("strong", {}, x.title),
+      el("span", { class: "by s m" }, x.from ? [face(x.from, AGENT, "tiny"), icon("link"), face(x.agent, AGENT, "tiny"), x.agent] : [face(x.agent, AGENT, "tiny"), x.agent], el("em", {}, name(x.bot))),
+      i?.draft && !["preferences", "agent-fixes"].includes(i.agent) && el("span", { class: "peek s m" }, i.draft), x.note && el("span", { class: "s " + (x.tone === "red" ? "err" : "m") }, dot(x.tone), x.note)),
+    i && el("div", { class: "pair2" }, quick && el("button", { class: "btn pri", type: "button", onclick: act(async () => {
+      if (i.words.how === "copy") await navigator.clipboard.writeText(edits.get(`${i.agent}/${i.id}`)?.text ?? i.draft);
+      const kept = edits.get(`${i.agent}/${i.id}`) ?? {};
+      try { await api("decide", { agent: i.agent, id: i.id, action: "approve", text: kept.text ?? i.draft, subject: kept.subject ?? i.subject }); edits.delete(`${i.agent}/${i.id}`); } finally { await load(); }
+      say(i.words.how === "copy" ? "Copied, and added to Pending" : "Added to Pending");
+    }) }, i.agent === "jobs" ? "Apply for me" : "Approve"), el("button", { class: "btn", type: "button", onclick: () => pieceSheet(x) }, "Review")));
+}
+const COLS = [["you", "Needs approval", "ask"], ["pending", "Pending", "start"], ["bots", "Bot to bot", "agent"], ["done", "Finished", "write"]];
+function pipeline(all) {
+  const hit = all.filter((x) => (!pf.bot || x.bot === pf.bot) && (!pf.agent || x.agent === pf.agent || x.from === pf.agent)), rank = { red: 0, amber: 1 };
+  const held = S.pending.filter((d) => d.status === "held" && (!pf.bot || d.bot === pf.bot) && (!pf.agent || d.agent === pf.agent));
+  const whole = { you: () => listSheet("Needs approval", "", forYou), pending: () => listSheet("Pending", "", pending), bots: () => listSheet("Bot to bot", "", botToBot), done: () => listSheet("Finished", "", finished) };
+  const column = ([id, title, k]) => {
+    const mine = hit.filter((x) => x.col === id).sort((a, b) => (id === "done" ? b.at.localeCompare(a.at) : (rank[a.tone] ?? 2) - (rank[b.tone] ?? 2) || a.at.localeCompare(b.at))), by = new Map();
+    for (const x of mine) by.set(x.agent, [...(by.get(x.agent) ?? []), x]);
+    // Your queue is long, so each agent is one stack: the most urgent card on top, the rest behind it.
+    const stacks = [...by].sort(([, a], [, b]) => (rank[a[0].tone] ?? 2) - (rank[b[0].tone] ?? 2) || b.length - a.length), few = pf.agent ? 12 : 4;
+    const body = id === "you" && !pf.agent ? [stacks.slice(0, 2).map(([a, l]) => el("div", { class: "stack" + (l.length > 1 ? " deep" : "") }, tile(l[0]), l.length > 1 && el("button", { class: "more s", type: "button", onclick: () => (l[0].item ? review(a) : whole.you()) }, `${l.length - 1} more from ${a}`))),
+        stacks.length > 2 && el("ul", { class: "rest" }, stacks.slice(2).map(([a, l]) => el("li", {}, el("button", { type: "button", onclick: () => (l[0].item ? review(a) : pieceSheet(l[0])) }, face(a, AGENT, "tiny"), el("span", {}, a), l.some((x) => x.tone === "red") && dot("red"), el("b", {}, l.length.toLocaleString())))))]
+      : [mine.slice(0, few).map(tile), mine.length > few && el("button", { class: "more s", type: "button", onclick: pf.agent && id === "you" ? () => review(pf.agent) : whole[id] }, `Show all ${mine.length}`)];
+    return el("section", { class: `lane2 k-${k}`, "aria-label": title }, el("header", {}, el("i", { class: "sq" }), el("h3", {}, title), el("button", { type: "button", class: "pin", "aria-label": `Open all of ${title}`, onclick: whole[id] }, mine.length.toLocaleString())),
+      id === "pending" && held.length > 0 && el("button", { class: "btn pri full", type: "button", onclick: act(async () => {
+        const to = [...new Set(held.map((d) => d.bot))]; if (!confirm(`Send ${n(held.length, "answer")} to ${to.map(name).join(" and ")}?`)) return;
+        try { let sent = 0; if (pf.agent || to.length === 1 || pf.bot) for (const b of to) sent += (await api("send-held", { bot: b })).sent; else sent = (await api("send-held", { bot: "" })).sent; say(`${n(sent, "answer")} sent`); } finally { await load(); }
+      }) }, `Send all ${held.length}`), body, !mine.length && el("p", { class: "m s none" }, { you: "Nothing needs you.", pending: "Your answers collect here until you send them.", bots: "No bot is waiting on another.", done: "Nothing in the last 7 days." }[id]));
   };
-  return [head("Task queues", "Every piece of work and how far it has got. Cards move by themselves.", refresh()), el("div", { class: "bar picks pair" }, pick("bot", "All bots", name), pick("agent", "All agents", (v) => v)), el("div", { class: "board flow-x", tabindex: "0", role: "group", "aria-label": "Stages" }, STAGE.map(col))];
+  return el("div", { class: "pipe flow-x", tabindex: "0", role: "group", "aria-label": "Task pipeline" }, COLS.map(column));
+}
+/** One card per bot, with its agents as icons and how much each has waiting. */
+function team(all) {
+  const need = (a) => all.filter((x) => x.col === "you" && x.agent === a), pick = (k, v) => { const on = pf[k] === v; Object.assign(pf, { bot: "", agent: "" }); if (!on) pf[k] = v; go("overview"); };
+  return el("div", { class: "team" }, S.bots.map((b) => {
+    const mine = S.agents.filter((a) => a.home && a.bot === b.id).sort((x, y) => need(y.name).length - need(x.name).length || x.name.localeCompare(y.name)), busy = all.filter((x) => x.bot === b.id && ["pending", "bots"].includes(x.col) && x.tone === "green"), wait = all.filter((x) => x.col === "you" && x.bot === b.id).length, on = canRun(b.id);
+    const [c, t] = !on ? ["", "Not set up"] : busy.length ? ["new", "Working"] : wait ? ["amber", "Needs you"] : ["", "Idle"];
+    return el("section", { class: "mate" + (pf.bot === b.id ? " on" : ""), "aria-label": b.name }, el("button", { class: "mate-t", type: "button", "aria-pressed": String(pf.bot === b.id), onclick: () => pick("bot", b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + c }, dot(c), t), el("strong", {}, b.name), el("span", { class: "s m" }, busy.length ? busy[0].title : wait ? `${n(wait, "item")} waiting for you` : on ? "Nothing waiting" : "Connect it in Settings")),
+      el("div", { class: "kids" }, mine.map((a) => { const k = need(a.name), red = k.some((x) => x.tone === "red"); return el("button", { type: "button", title: `${a.name}${k.length ? `: ${k.length} waiting` : ""}`, "aria-label": `${a.name}, ${k.length} waiting`, "aria-pressed": String(pf.agent === a.name), onclick: () => pick("agent", a.name) }, face(a.name), k.length > 0 && el("b", { class: red ? "hot" : "" }, k.length > 99 ? "99+" : k.length.toLocaleString())); }), !mine.length && el("span", { class: "s m" }, "No agents yet")));
+  }));
 }
 /** Who the next message goes to. The same choice decides whose messages show. */
-const talk = { to: new Set(), agent: "", low: false };
+const talk = { to: new Set(), agent: "", low: false, open: false, from: null };
+let ears;
+/** The bar at the top right of every page. Pressing it opens the conversation from that spot. */
+function askBar() {
+  const fresh = S.chat.some((m) => !m.seen);
+  return el("button", { class: "ask", type: "button", "aria-haspopup": "dialog", "aria-expanded": String(talk.open), "aria-label": fresh ? "Chat, new messages" : "Chat", onclick: (e) => (talk.open ? shutTalk() : openTalk(e.currentTarget)) }, sign("chat"), el("span", { class: "m" }, "Ask your bots…"), fresh && el("em"));
+}
+function openTalk(from) { talk.open = true; talk.low = true; go(location.hash.slice(1)); $("talk")?.animate?.([{ opacity: 0, transform: "scale(.55)" }, { opacity: 1, transform: "none" }], { duration: matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 320, easing: "cubic-bezier(.34,1.3,.64,1)" }); if (!coarse.matches) $("say")?.focus({ preventScroll: true }); }
+function shutTalk() { talk.open = false; clearTimeout(ears); $("talk")?.remove(); document.querySelector(".ask")?.setAttribute("aria-expanded", "false"); }
 /** How long a bot took, so a slow one shows. */
 const took = (m, d) => { const s = Math.round((Date.parse(d.at) - Date.parse(m.at)) / 1000); return !(s >= 0) ? "" : s < 90 ? ` in ${s} sec` : s < 5400 ? ` in ${Math.round(s / 60)} min` : ` in ${Math.round(s / 3600)} hr`; };
 const coarse = matchMedia("(pointer:coarse)");
 const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
-function chat() {
+function conversation() {
   const to = talk.to, all = S.reach.filter((b) => b.can);
   for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
-  const everyone = all.length > 1 && all.every((b) => to.has(b.id)), one = to.size === 1 ? [...to][0] : "", again = () => go("chat");
-  const people = el("select", { "aria-label": "Send to", onchange: (e) => { to.clear(); for (const b of all) if (e.target.value === "all" || e.target.value === b.id) to.add(b.id); talk.agent = ""; again(); } },
-    !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to…"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
+  const everyone = all.length > 1 && all.every((b) => to.has(b.id)), one = to.size === 1 ? [...to][0] : "", again = () => drawTalk();
+  const people = el("select", { "aria-label": "Send to", class: "who2", onchange: (e) => { to.clear(); for (const b of all) if (e.target.value === "all" || e.target.value === b.id) to.add(b.id); talk.agent = ""; again(); } },
+    !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
     [...S.reach].sort((a, b) => b.can - a.can).map((b) => el("option", { value: b.id, selected: b.id === one && !everyone, disabled: !b.can }, b.can ? b.name : `${b.name} (not set up)`)));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
   const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
@@ -659,26 +705,51 @@ function chat() {
   const once = async (e) => { e.preventDefault(); if (going) return; going = true; go_.disabled = true; await send(); going = false; if (!coarse.matches) $("say")?.focus({ preventScroll: true }); go_.disabled = !to.size; };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse.matches) once(e); });
   const mine = one ? S.agents.filter((a) => a.bot === one).map((a) => a.name).sort() : [];
-  const form = el("form", { class: "say", onsubmit: once }, el("div", { class: "bar pair" }, people, mine.length > 1 && el("select", { "aria-label": "Which agent", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, `${name(one)} decides who handles it`), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, `For ${a}`)))), one && !everyone && el("p", { class: "m s" }, HOW_SOON[one]),
-    el("div", { class: "line2" }, box, go_));
   const list = el("div", { class: "chat", role: "log", "aria-label": "Messages" }, shown.length ? shown.map(row) : el("p", { class: "m" }, S.chat.length ? "Nothing with them yet." : all.length ? "Pick one bot or all of them, and write. Each one answers here." : "No bot is set up yet. Connect one in Settings."));
+  // One bar, like a chat app: the text on the left, who it goes to and the send button on the right.
+  const form = el("form", { class: "say2", onsubmit: once }, box, el("button", { class: "ico", type: "button", disabled: true, "aria-label": "Attach a file, coming next", title: "Attach a file: coming next" }, icon("plus")),
+    el("div", { class: "say-r" }, people, mine.length > 1 && el("select", { "aria-label": "Which agent", class: "m", onchange: (e) => (talk.agent = e.target.value) }, el("option", { value: "" }, "Any agent"), mine.map((a) => el("option", { value: a, selected: a === talk.agent }, a))), go_));
   if (S.chat.some((m) => !m.seen) && !document.hidden) { S.chat.forEach((m) => (m.seen = true)); api("chat-read", {}).catch(() => {}); }
-  return [head("Chat", "Write to one bot or all of them. Each sees only its own side.", refresh()), list, form];
+  return [el("div", { class: "talk-h" }, el("h2", {}, "Chat"), tap("x", "Close", shutTalk)), list, el("div", {}, form, el("p", { class: "m s soon" }, one && !everyone ? HOW_SOON[one] : everyone ? "Each one answers on its own. This uses each bot’s plan." : ""))];
 }
-const badge = () => ($nav.querySelector("[data-v=chat] em").hidden = !S.chat.some((m) => !m.seen));
+/** Draws the open conversation over the page, and listens for answers while a bot has something of yours. */
+function drawTalk() {
+  clearTimeout(ears);
+  if (!talk.open || !S) return $("talk")?.remove();
+  const old = $("talk"), log = old?.querySelector(".chat"), low = talk.low || !log || log.scrollTop + log.clientHeight > log.scrollHeight - 60, was = log?.scrollTop ?? 0, typing = document.activeElement?.id === "say" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const box = old ?? el("aside", { id: "talk", role: "dialog", "aria-label": "Chat", onkeydown: (e) => { if (e.key === "Escape") { shutTalk(); document.querySelector(".ask")?.focus(); } } });
+  box.replaceChildren(...conversation().filter(Boolean));
+  if (!old) document.body.append(box);
+  const pill = document.querySelector(".ask")?.getBoundingClientRect();
+  if (pill && innerWidth > 720) Object.assign(box.style, { top: `${Math.max(12, pill.top)}px`, right: `${Math.max(12, innerWidth - pill.right)}px` }); else box.removeAttribute("style");
+  box.querySelector(".chat").scrollTop = low ? 1e9 : was; talk.low = false;
+  if (typing) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
+  const busy = (d) => ["queued", "started"].includes(d.status) && Date.now() - Date.parse(d.at) < 36e5, last = Math.max(0, ...S.chat.flatMap((m) => m.to.map((d) => (busy(d) ? Date.parse(m.at) : 0))));
+  if (!last) return;
+  const words = (l) => JSON.stringify(l.map(({ seen, ...m }) => m)), again = () => (ears = setTimeout(look, Date.now() - last < 12e4 ? 2000 : 6000));
+  const look = async () => {
+    let c = S?.chat;
+    if (!document.hidden) try { c = await api("chat"); } catch (e) { if (e.gate) return; }
+    if (!S || !talk.open) return;
+    // Redrawn only when something is new, so it never interrupts your typing for nothing.
+    if (words(c) === words(S.chat)) return again();
+    S.chat = c; drawTalk();
+  };
+  again();
+}
+document.addEventListener("pointerdown", (e) => { if (talk.open && !$("talk")?.contains(e.target) && !e.target.closest?.(".ask,#toast") && !$("say")?.value.trim()) shutTalk(); });
 const V = {
-  chat, board,
-
   overview() {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
-    const left = steps.filter((s) => !s[1]).length, list = waiting(), red = list.filter((i) => i.rag === "red").length, read = new Date(S.scanned), today = read.toDateString() === new Date().toDateString();
-    const out = [head("Overview", "", S.repo && refresh())], see = (rag) => () => { Object.assign(q, { agent: "", from: "", rag }); go("queue"); scrollTo(0, 0); };
-    if (S.repo) out.push(el("div", { class: "big" }, el("button", { onclick: see("") }, el("b", {}, list.length.toLocaleString()), "Outstanding"), el("button", { onclick: see("red") }, el("b", {}, red.toLocaleString()), "Urgent"), el("button", { onclick: () => { Object.assign(q, { agent: "", from: "", rag: "" }); go("queue"); $("pending").scrollIntoView(); } }, el("b", {}, S.pending.length.toLocaleString()), "Pending"), el("div", {}, el("b", {}, S.scanned ? read.toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" }) : "Never"), "Last refresh")));
-    if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.map(([t, ok, id]) => el("li", {}, el("span", { class: ok ? "done" : "" }, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
+    const left = steps.filter((s) => !s[1]).length, all = S.repo ? pieces() : [], you = all.filter((x) => x.col === "you").length;
+    for (const k of ["bot", "agent"]) if (pf[k] && !(k === "bot" ? S.bots.some((b) => b.id === pf.bot) : S.agents.some((a) => a.name === pf.agent))) pf[k] = "";
+    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "", S.repo && refresh())];
+    if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.filter((s) => !s[1]).map(([t, ok, id]) => el("li", {}, el("span", {}, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
-    out.push(trouble());
-    const past = [...S.jobRuns.filter((r) => r.job && r.status !== "queued"), ...S.runs.map((r) => ({ ...r, name: r.agent }))].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
-    if (past.length) out.push(panel("past", "Latest runs", "", past.map((r) => runRow(r))));
+    out.push(team(all));
+    if (S.trouble.length) out.push(trouble());
+    const names = [...new Set(all.flatMap((x) => [x.agent, x.from]).filter(Boolean))].sort(), pick = (k, label, opts) => el("select", { "aria-label": label, onchange: (e) => { pf[k] = e.target.value; go("overview"); } }, el("option", { value: "" }, label), opts.map(([v, t]) => el("option", { value: v, selected: v === pf[k] }, t)));
+    out.push(el("section", { class: "stage", id: "pipeline" }, el("div", { class: "stage-h" }, el("h2", {}, "Task pipeline"), el("div", { class: "bar pair" }, (pf.bot || pf.agent) && el("button", { class: "btn", type: "button", onclick: () => { Object.assign(pf, { bot: "", agent: "" }); go("overview"); } }, "Show all"), pick("bot", "All bots", S.bots.map((b) => [b.id, b.name])), pick("agent", "All agents", names.map((a) => [a, a])))), pipeline(all)));
     return out;
   },
 
@@ -692,10 +763,6 @@ const V = {
     return [head("Schedules", "", el("div", { class: "tools" }, refresh(), el("button", { class: "btn pri plus", type: "button", "aria-label": "Add a job", title: "Add a job", onclick: () => sheet("Add a job", "This app keeps its schedule and starts the bot.", jobForm()) }, icon("plus")))),
       el("div", { class: "rag" }, S.bots.filter((b) => all.some((x) => x.bot === b.id) || canRun(b.id)).map((b) => { const mine = all.filter((x) => x.bot === b.id); return el("button", { type: "button", "aria-pressed": String(sf.bot === b.id), onclick: () => { sf.bot = sf.bot === b.id ? "" : b.id; go("schedules"); } }, face(b.id, BOT), el("strong", {}, b.name), el("span", { class: "s m" }, mine.length ? TELL.map(([k, t]) => [mine.filter((x) => x.state === k).length, k, t]).filter(([c]) => c).map(([c, k, t]) => el("span", {}, dot(STATE[k][0]), `${c} ${t}`)) : "Runs nothing yet")); })),
       el("section", { class: "box wide", id: "who" }, el("div", { class: "ln ln-h s m", "aria-hidden": "true" }, ["Agent", "Run by", "Repeats", "Time, Toronto", ""].map((t) => el("span", {}, t))), shown.map(line), reachPart())];
-  },
-
-  queue() {
-    return [head("Queue", `${waiting().length.toLocaleString()} waiting for you. ${S.tasks.length ? n(S.tasks.length, "task") : "Nothing"} between bots.`, refresh()), pending(), forYou(), botToBot(), finished()];
   },
 
   workflows() {
@@ -853,39 +920,20 @@ function phonePart() {
 // Shell
 function go(to) {
   // Older addresses, from before these pages were renamed or joined.
-  to = { agents: "workflows", preferences: "queue" }[to] ?? to;
+  if (to === "chat") { talk.open = true; talk.low = true; }
+  to = { agents: "workflows", preferences: "overview", queue: "overview", board: "overview", chat: "overview" }[to] ?? to;
   const view = V[to] ? to : "overview";
   clearTimeout(poll);
   $nav.hidden = false;
   // A map keeps its place when the page redraws itself.
-  const typing = document.activeElement?.id === "say" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null, low = !$main.querySelector(".say") || talk.low || innerHeight + scrollY > document.documentElement.scrollHeight - 80;
-  const was = new Map([...document.querySelectorAll(".flow,.board")].map((e) => [e.parentElement.id || e.className, e.scrollLeft]));
+  const was = new Map([...document.querySelectorAll(".flow,.pipe")].map((e) => [e.parentElement.id || e.className, e.scrollLeft]));
   $main.replaceChildren(...V[view]().flat(3).filter(Boolean));
-  document.querySelectorAll(".flow,.board").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id || e.className) ?? 0));
+  document.querySelectorAll(".flow,.pipe").forEach((e) => (e.scrollLeft = was.get(e.parentElement.id || e.className) ?? 0));
   $nav.querySelectorAll("[data-v]").forEach((b) => (b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   history.replaceState(null, "", "#" + view);
-  badge();
   const busy = (x) => x && ["queued", "started"].includes(x.status) && Date.now() - Date.parse(x.at) < 36e5;
-  if (view === "chat") {
-    if (typing) { $("say").focus({ preventScroll: true }); $("say").setSelectionRange(...typing); }
-    // Stay at the newest message, unless you scrolled up to read.
-    if (low) scrollTo(0, document.documentElement.scrollHeight);
-    talk.low = false;
-    // While a bot has something of yours, look often, but only at the conversation.
-    const live = S.chat.flatMap((m) => m.to.map((d) => (busy(d) ? Date.parse(m.at) : 0))), last = Math.max(0, ...live);
-    if (last) {
-      const gap = () => (Date.now() - last < 12e4 ? 2000 : 6000), words = (l) => JSON.stringify(l.map(({ seen, ...m }) => m)), again = () => (poll = setTimeout(look, gap()));
-      const look = async () => {
-        let c = S.chat;
-        if (!document.hidden) try { c = await api("chat"); } catch (e) { if (e.gate) return; }
-        if (!S || location.hash !== "#chat") return;
-        // Redrawn only when something is new, so it never interrupts your typing for nothing.
-        if (words(c) === words(S.chat)) return again();
-        S.chat = c; go("chat");
-      };
-      return again();
-    }
-  }
+  drawTalk();
+  $("sheet")?.redraw?.();
   // While something is running, keep the page fresh, but never while you are typing.
   if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
@@ -906,7 +954,7 @@ async function load() {
     if (!e.gate) $main.replaceChildren(el("h1", {}, "Can’t load right now"), el("p", { class: "m", style: "margin:8px 0 16px" }, e.message), el("button", { class: "btn", onclick: load }, "Try again"));
   }
 }
-$nav.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { go(b.dataset.v); if (b.dataset.v !== "chat") scrollTo(0, 0); }));
+$nav.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { go(b.dataset.v); scrollTo(0, 0); }));
 addEventListener("hashchange", () => S && go(location.hash.slice(1)));
 /** The map is drawn to the width of the screen, so turning the phone draws it again. */
 let wide = innerWidth;
