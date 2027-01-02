@@ -41,5 +41,21 @@ export class Usage {
   drop(bot: string) { this.sql("delete from usage where bot = ?", bot); }
 }
 
-/** What each bot is sent. Short, because reading it is most of what a refresh costs. */
-export const askUsage = (whose: string) => `Tell Control Center how much of ${whose} is used. Look it up now, the quickest way you have. Only send numbers you can see: never estimate them or repeat old ones. Then call report_usage with every limit it shows, above all the weekly one. If you can't see it, send only a short "problem". That call is the whole job: start no thread, change nothing, and skip log_run, save_routines and any message in chat.`;
+/** The same answer written as text, for a bot that can only reach log_run. */
+export function readUsage(text: string): { name: string; used_percent: number; resets_at?: string }[] {
+  return [...text.matchAll(/([^:;\n]{1,60}):\s*(\d+(?:\.\d+)?)\s*%\s*(used|left)(?:,?\s*resets\s+(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)))?/gi)]
+    .map(([, name, n, way, at]) => ({ name: name.replace(/^[\s\-*.,]+/, "").trim(), used_percent: way.toLowerCase() === "left" ? 100 - Number(n) : Number(n), ...(at && { resets_at: at }) }));
+}
+export const HOW_TO_SAY = "Weekly: 74% used, resets 2027-01-03T16:00:00-05:00; 5-hour: 10% used, resets 2027-01-02T05:00:00-05:00";
+
+/**
+ * What each bot is sent. Short, because reading it is most of what a refresh costs. Bots keep an old list of tools for
+ * hours after this app gets a new one, so it has to work with log_run, which every bot has always had.
+ */
+export const askUsage = (whose: string, id: string) => `Tell Control Center how much of ${whose} is used. Look it up now, the quickest way you have. Only send numbers you can see: never estimate them or repeat old ones. Include every limit it shows, above all the weekly one.
+
+Answer once. If you have report_usage, call that. If not, nothing is broken: call log_run with agent "${id}", status ok, and a summary written exactly like this, with your own numbers and times:
+${HOW_TO_SAY}
+Leave out "resets" if you don't know it. If you can't see your usage at all, call log_run with agent "${id}", status failed, and why in a few words.
+
+That one call is the whole job: start no thread, change nothing, and skip save_routines, report_problem and any message in chat.`;

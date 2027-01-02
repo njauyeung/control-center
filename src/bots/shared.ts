@@ -37,7 +37,7 @@ ${JOBS} "known_problems" lists what broke in this job before and what fixed it, 
 - run: run it once now, and leave its schedule alone.
 - adjust: change its timing or instructions as "detail" says, and nothing else.
 - stop, ready or logins: the owner is changing which bot runs an agent, which "routine" names. Do what "detail" says, and nothing else. If another bot of yours keeps that schedule, pass it on to that one, word for word.
-- usage: do only what "detail" says. It needs no log_run and no save_routines.
+- usage: do only what "detail" says. It needs no save_routines.
 After any other change, call save_routines with your full list, so the app shows the truth.
 
 "decisions" are the owner's answers to items in your agents' queues. approve: do what that agent's instructions say happens after an approval, for that item only, using "text" word for word when it is there. If the item is already done, or its draft no longer matches "shown", don't do it, and use waiting. skip: drop it as the instructions say; the owner has already confirmed, so don't ask again. manual: the owner has already done this one himself, so record it as the instructions say and do nothing else. revise: rewrite the draft as "note" asks, leave the item open, and send nothing.

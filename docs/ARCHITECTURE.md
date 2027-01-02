@@ -33,6 +33,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 5. **Bots report and suggest. Only the owner starts things.** No connector tool can turn a job on or start one.
 6. **Keys go in, never out.** The page only learns whether a bot is connected.
 7. **Private things stay out of this repo**, so it can be shared.
+8. **A new feature must work without a new tool.** Bots keep their old list of tools until it is refreshed or the connector is added again, which the owner shouldn't have to do. So what a bot is asked for has to fit `log_run` or `reply`, with the exact wording sent along with the request. A new tool may only be a tidier second way.
 
 ## Why the app keeps the clock
 
@@ -84,7 +85,7 @@ Dots signs up for one event, `work.waiting`, through the connector (MCP Events).
 
 ## Plan usage
 
-**The refresh icon** on Overview puts one `usage` request in each plan's line, next to its other changes, and wakes the bots as usual. Each looks at its own plan and calls `report_usage`, which also closes the request. Cards fill in one by one, and a slow bot holds nobody up.
+**The refresh icon** on Overview puts one `usage` request in each plan's line, next to its other changes, and wakes the bots as usual. Each looks at its own plan and answers once, which also closes the request: with `report_usage`, or with `log_run` and a line this app can read. Bots keep an old list of tools for hours, so a request must never depend on a new one. Cards fill in one by one, and a slow bot holds nobody up.
 
 - Only a press starts it. Every answer costs that bot a small run, so opening the page never asks.
 - `planOf` in a bot's folder says whose plan it shares. Claude shows Duet's answer, and ChatGPT shows Dots'. So there are four requests for six cards.

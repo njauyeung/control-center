@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Usage } from "../src/usage.ts";
+import { HOW_TO_SAY, readUsage, Usage } from "../src/usage.ts";
 import { PASSWORD, start } from "./local.ts";
 
 const fresh = () => { const db = new DatabaseSync(":memory:"); return new Usage((q, ...a) => db.prepare(q).all(...(a as any[])) as any[]); };
@@ -72,4 +72,25 @@ test("two bots on one plan share one answer", async () => {
   const { usage } = await state();
   assert.deepEqual([usage.from.chatgpt, usage.from.dots, usage.from.claude, usage.from.duet], ["dots", "dots", "duet", "duet"]);
   assert.equal(usage.readings.find((r: any) => r.bot === "dots").meters[0].used, 9);
+});
+
+test("usage written as text is read, and only numbers that are really there", () => {
+  assert.deepEqual(readUsage(HOW_TO_SAY), [{ name: "Weekly", used_percent: 74, resets_at: "2027-01-03T16:00:00-05:00" }, { name: "5-hour", used_percent: 10, resets_at: "2027-01-02T05:00:00-05:00" }]);
+  assert.deepEqual(readUsage("Usage: Weekly: 93.5% used, resets Sunday"), [{ name: "Weekly", used_percent: 93.5 }]);
+  assert.deepEqual(readUsage("- Weekly limit: 91% left"), [{ name: "Weekly limit", used_percent: 9 }]);
+  for (const t of ["", "I checked my usage", "About 74 percent"]) assert.deepEqual(readUsage(t), []);
+});
+
+test("a bot without the new tool answers with log_run, and its open problem closes", async () => {
+  await use(muse, "report_problem", { what: "My connector does not expose report_usage.", agent: "muse" });
+  await use(muse, "report_problem", { what: "Something else broke.", agent: "muse" });
+  const ask = async () => { await use(muse, "report_usage", { problem: "x" }); await app.call("usage", {}); return (await use(muse, "get_work", { bot: "muse" })).changes[0]; };
+  const c = await ask();
+  assert.ok(c.detail.includes(`agent "${c.id}"`));
+  assert.match(await use(muse, "log_run", { agent: c.id, status: "ok", summary: "All checked" }), /Not saved.*Weekly/s);
+  assert.deepEqual((await state()).usage.asking, ["muse"]);
+  assert.match(await use(muse, "log_run", { agent: c.id, status: "ok", summary: "Weekly: 41% used, resets 2027-01-05T09:00:00-05:00" }), /^Saved/);
+  const s = await state(), r = s.usage.readings.find((x: any) => x.bot === "muse");
+  assert.deepEqual([r.meters[0].used, r.problem, s.usage.asking], [41, "", []]);
+  assert.deepEqual(s.breaks.map((b: any) => !!b.fixed).sort(), [false, true]);
 });

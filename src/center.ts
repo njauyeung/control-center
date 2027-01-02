@@ -14,7 +14,7 @@ import { Chat, LONGEST, MESSAGE, YOU } from "./chat.ts";
 import { type Preferences, readPreferences, undecided } from "./preferences.ts";
 import { type Ask, OneDrive } from "./onedrive.ts";
 import { BOT_LANE, type Change, checkChanges, FIXES, HANDOFFS, LIMITS, type Limits, OUTCOME, PREFS, readLimits, Refused, Work } from "./work.ts";
-import { askUsage, Usage, USAGE, USAGE_KEEP, USAGE_WAIT } from "./usage.ts";
+import { askUsage, HOW_TO_SAY, readUsage, Usage, USAGE, USAGE_KEEP, USAGE_WAIT } from "./usage.ts";
 import { untar } from "./tar.ts";
 import { PLAIN, WORDS } from "./words.ts";
 import { RENEW_MS } from "./waits.ts";
@@ -809,7 +809,6 @@ export class Center extends DurableObject<Env> {
   /** A bot's answer to "stop", "get ready" or "what can you reach". */
   private async moveAnswer(c: Row, status: string, note: string, file = ""): Promise<string> {
     this.sql("update changes set status = ?, note = ? where id = ?", status, short(note, 600), c.id);
-    if (c.action === USAGE) { if (status !== "ok") this.usage.save(this.planOf(c.bot), { problem: note || "It couldn't see its usage" }); return "Recorded."; }
     if (c.action === "logins") { if (status !== "ok") await this.notify("problems", `${this.bot(c.bot).name} couldn't check its logins`, note, "schedules"); return "Recorded."; }
     const m = this.moves().find((x) => x.id === c.routine);
     if (c.action === "stop" && status === "ok") for (const r of this.routines()) if (m?.stopped.includes(r.id)) this.sql("update routines set data = ? where id = ?", JSON.stringify({ ...r, enabled: false }), r.id);
@@ -902,16 +901,24 @@ export class Center extends DurableObject<Env> {
       if (!able.length) throw new UserError("No bot is set up to answer yet. Test one in Settings first.");
       // One nobody collected is replaced, so a bot that was away is never asked twice.
       this.sql("delete from changes where action = ? and status in ('queued', 'started')", USAGE);
-      await Promise.all(able.map((b) => this.post(b, b === "duet" ? HUB : "", USAGE, "Usage", USAGE, () => askUsage(adapter(b)?.plan ?? "your own plan"))));
+      await Promise.all(able.map((b) => this.post(b, b === "duet" ? HUB : "", USAGE, "Usage", USAGE, (id) => askUsage(adapter(b)?.plan ?? "your own plan", id))));
       return { asked: able.length };
     });
   }
   /** Who is calling decides whose plan it is, so no bot can report another's. */
-  reportUsage(caller: string, d: Row): string {
+  async reportUsage(caller: string, d: Row): Promise<string> {
     const plan = this.planOf(caller), wrong = this.usage.save(plan, d);
     if (wrong) return `Not saved. ${wrong}`;
     this.sql("update changes set status = 'ok', note = '' where bot = ? and action = ? and status in ('queued', 'started')", plan, USAGE);
+    // A bot that answers has shown that what stopped it before is over.
+    if (d.limits?.length) for (const b of this.sql("select id from breaks where fixed is null and agent = ? and what like '%report_usage%'", plan)) await this.fixBreak(b.id as number, "It can report its usage now.");
     return "Saved. Nothing else is needed for this.";
+  }
+  /** The same answer through log_run, from a bot whose list of tools is older than report_usage. */
+  private usageSaid(c: Row, status: string, text: string): Promise<string> | string {
+    const limits = readUsage(text);
+    if (status === "ok" && !limits.length) return `Not saved. Call log_run again with the summary written like this: ${HOW_TO_SAY}`;
+    return this.reportUsage(c.bot, status === "ok" ? { limits } : { problem: text || "It couldn't see its usage" });
   }
 
   // Work that bots collect ---------------------------------------------------------
@@ -967,6 +974,7 @@ export class Center extends DurableObject<Env> {
   cancelChange(id: string) { this.sql("delete from changes where id = ? and status = 'queued'", id); }
   private async finishChange(id: string, status: string, note: string): Promise<string> {
     const c = this.one("select * from changes where id = ?", id)!;
+    if (c.action === USAGE) return this.usageSaid(c, status, note);
     this.sql("update changes set status = ?, note = ? where id = ?", status, short(note, 600), id);
     if (!ACTIONS.includes(c.action)) return this.moveAnswer(c, status, note);
     const r = this.routines().find((x) => x.id === c.routine);
