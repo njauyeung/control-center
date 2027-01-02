@@ -1046,7 +1046,6 @@ const V = {
       const r = await api("restore", d); await load(); say(`Added ${n(r.jobs, "job")}, ${n(r.breaks, "problem")} and ${n(r.reports, "report")}. Jobs start switched off.`);
     }) });
     return [head("Settings", null, el("button", { class: "btn", onclick: act(async () => { await api("sign-out", {}); gate(); }) }, "Sign out")),
-      box("look", "Appearance", "", look()),
       box("bots", "Bots", "Every bot this app works with. Open one to connect or test it.",
         S.bots.map((b) => fold("bot-" + b.id, line(b.name, (([c, t]) => el("span", {}, dot(c), t))(status(b)), el("span", { class: "m s seen" }, b.seen && `Last connected ${when(b.seen)}`)),
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
@@ -1086,14 +1085,20 @@ const V = {
       box("alerts", "Notifications", "", phonePart(), Object.entries(A).map(([k, t]) => el("div", { class: "line flip" }, el("span", {}, t), el("button", { class: "sw", role: "switch", "aria-checked": String(S.alerts[k]), "aria-label": t, onclick: act(async () => { await api("alert", { kind: k, on: !S.alerts[k] }); await load(); }) })))),
       box("backup", "Backup", "Your jobs, problems, reports and run history, without keys or tokens.",
         line("Download", "Save a copy to this device", el("a", { class: "btn", href: "/api/backup", download: "" }, "Download")), line("Restore", "Adds what is missing. Never replaces what is here", el("button", { class: "btn", onclick: () => file.click() }, "Restore")), file),
+      box("look", "Appearance", "", look()),
     ];
   },
 };
 
-/** Light or dark, on this device. The change shows at once. */
+/** Auto, light or dark, on this device. Tap one, or slide across them. The change shows at once. */
 function look() {
-  const pair = [["light", "Light"], ["dark", "Dark"]].map(([id, label]) => el("button", { type: "button", "aria-pressed": String(theme.now() === id), onclick: () => { theme.set(id); for (const [i, b] of pair.entries()) b.setAttribute("aria-pressed", String((i ? "dark" : "light") === id)); } }, label));
-  return el("div", { class: "line flip" }, el("span", {}, "This device"), el("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, pair));
+  const all = ["auto", "light", "dark"], pick = (id) => { if (id === theme.now()) return; theme.set(id); show(); };
+  const bar = el("div", { class: "seg", role: "group", "aria-label": "Appearance",
+    onpointermove: (e) => { if (!e.buttons) return; const r = bar.getBoundingClientRect(); pick(all[Math.max(0, Math.min(2, Math.floor((e.clientX - r.left) / r.width * 3)))]); } },
+    all.map((id) => el("button", { type: "button", onclick: () => pick(id) }, id[0].toUpperCase() + id.slice(1))));
+  const show = () => { bar.style.setProperty("--at", all.indexOf(theme.now())); [...bar.children].forEach((b, i) => b.setAttribute("aria-pressed", String(all[i] === theme.now()))); };
+  show();
+  return el("div", { class: "line flip" }, el("span", {}, "This device", el("span", { class: "m s", style: "display:block" }, "Auto follows your device")), bar);
 }
 /** Notifications on this device: one switch, or the reason there isn't one. */
 function phonePart() {
