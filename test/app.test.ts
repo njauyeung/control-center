@@ -18,10 +18,12 @@ before(async () => {
   const dir = mkdtempSync(join(tmpdir(), "repo-")), a = join(dir, "me-agents-abc/agents/jobs");
   mkdirSync(join(a, "data/queue"), { recursive: true });
   mkdirSync(join(a, "skills"), { recursive: true });
-  writeFileSync(join(dir, "me-agents-abc/README.md"), '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Drafts", daily |\n| [`agents/replies/`](x) | replies (Grok Bot) | Drafts replies | Routine "Daily replies", daily 7 AM |\n');
+  writeFileSync(join(dir, "me-agents-abc/README.md"), '| Folder | Channel | What it does | Runs |\n|---|---|---|---|\n| [`agents/jobs/`](x) | jobs | Finds jobs | Routine "Drafts", daily |\n| [`agents/replies/`](x) | replies (Grok Bot) | Drafts replies | Routine "Daily replies", daily 7 AM |\n| [`agents/tidy/`](x) | tidy | Small jobs | "Sweep", daily; "Kick off", daily; "Weekly review", Sundays; "Mine", daily; "Luma scan", daily; "Comments", daily |\n');
   writeFileSync(join(a, "instructions.md"), "Find jobs. Read `skills/" + long + ".md`.");
   mkdirSync(join(dir, "me-agents-abc/agents/replies"), { recursive: true });
   writeFileSync(join(dir, "me-agents-abc/agents/replies/instructions.md"), "Reply.");
+  mkdirSync(join(dir, "me-agents-abc/agents/tidy"), { recursive: true });
+  writeFileSync(join(dir, "me-agents-abc/agents/tidy/instructions.md"), "Tidy.");
   writeFileSync(join(a, "skills", long + ".md"), "A long name.");
   writeFileSync(join(a, "data/queue/1.json"), JSON.stringify({ id: "1", title: "Apply", rag: "red" }));
   const q = join(dir, "me-my-queue-abc/queues");

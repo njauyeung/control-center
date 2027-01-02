@@ -29,10 +29,17 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
   // A file comes as it is, not as JSON. Its name is in a header, so it never shows up in an address.
   if (post && path === "file") {
     if (!(await c.signedIn(cookie(request)))) return json({ error: "Sign in again.", signIn: true }, 401);
-    if (Number(request.headers.get("Content-Length") ?? 0) > BIGGEST) return json({ error: "That file is over 5 MB." }, 400);
+    // One that is a little too big is read anyway. Hanging up halfway shows as a lost connection instead of the reason.
+    if (Number(request.headers.get("Content-Length") ?? 0) > 4 * BIGGEST) return json({ error: "That file is over 5 MB." }, 400);
     let name = ""; try { name = decodeURIComponent(request.headers.get("X-File-Name") ?? ""); } catch { /* an odd name isn't worth losing the file over */ }
     const r = await c.addFile(name, request.headers.get("Content-Type") ?? "", new Uint8Array(await request.arrayBuffer()));
     return r.ok ? json(r.value) : json({ error: r.error }, 400);
+  }
+  if (post && path === "icon") {
+    if (!(await c.signedIn(cookie(request)))) return json({ error: "Sign in again.", signIn: true }, 401);
+    if (Number(request.headers.get("Content-Length") ?? 0) > 600_000) return json({ error: "That picture is too big." }, 400);
+    const r = await c.setFace(url.searchParams.get("id") ?? "", new Uint8Array(await request.arrayBuffer()));
+    return r.ok ? json({ ok: true }) : json({ error: r.error }, 400);
   }
   const d: Record<string, any> = post ? await request.json<Record<string, any>>().catch(() => ({})) : {};
   const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
@@ -52,6 +59,7 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "notices": { const n = await c.notices(); return json(n.length ? n : await c.lastNotice()); }
     case "backup": return json(await c.backup(), 200, { "Content-Disposition": `attachment; filename="control-center-backup-${new Date().toISOString().slice(0, 10)}.json"` });
     case "file": return give(await c.ownFile(url.searchParams.get("id") ?? ""));
+    case "icon": { const f = await c.face(url.searchParams.get("id") ?? ""); return f ? new Response(f.data, { headers: { "Content-Type": f.type, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" } }) : json({ error: "There is no picture." }, 404); }
     case "push-key": return json({ key: await c.pushKey() });
   }
   else switch (path) {
@@ -65,6 +73,13 @@ async function api(request: Request, env: AppEnv, path: string): Promise<Respons
     case "logins": return out(await c.askLogins(s("bot")));
     case "job-save": return out(await c.saveJob(d));
     case "task-add": return out(await c.addTask(d));
+    case "flow-save": return out(await c.saveFlow(d));
+    case "flow-turn": return out(await c.turnFlow(s("id"), d.on === true));
+    case "flow-run": return out(await c.runFlow(s("id")));
+    case "flow-step": return out(await c.flowStep(s("id"), s("what"), s("note")));
+    case "flow-plan": return out(await c.planFlow(s("name"), s("goal")));
+    case "flow-remove": await c.removeFlow(s("id")); return json({ ok: true });
+    case "icon-drop": await c.dropFace(s("id")); return json({ ok: true });
     case "job-move": return out(await c.moveRoutine(s("id")));
     case "job-turn": return out(await c.turnJob(s("id"), d.on === true));
     case "job-run": return out(await c.runJob(s("id"), s("note")));

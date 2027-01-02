@@ -5,7 +5,7 @@ import { Files } from "../src/files.ts";
 
 const setup = (room: number) => {
   const db = new DatabaseSync(":memory:");
-  db.exec("create table chat(id text); create table decisions(subject text, action text, status text); create table jobs(id text, data text); create table job_runs(job text, status text)");
+  db.exec("create table chat(id text); create table decisions(subject text, action text, status text); create table jobs(id text, data text); create table job_runs(job text, status text); create table flows(id text)");
   const sql = (q: string, ...a: any[]) => db.prepare(q).all(...a.map((x) => (x instanceof ArrayBuffer ? new Uint8Array(x) : x))) as any[];
   const f = new Files(sql, room);
   const add = (name: string, owner: string) => { const k = f.add(name, "text/plain", new Uint8Array(100)); if (typeof k === "string") return k; f.give([k.id], owner); return k.id; };

@@ -80,7 +80,7 @@ export class Files {
   /** Files nobody sent, and the ones whose message or job is gone. */
   clean() {
     this.sql("delete from file_links where until < ?", Date.now());
-    for (const f of this.sql(`select id from files where (owner = '' and at < ?) or (owner like 'chat:%' and substr(owner, 6) not in (select id from chat)) or (owner like 'job:%' and substr(owner, 5) not in (select id from jobs))`, new Date(Date.now() - 24 * HOUR).toISOString())) this.drop(f.id);
+    for (const f of this.sql(`select id from files where (owner = '' and at < ?) or (owner like 'chat:%' and substr(owner, 6) not in (select id from chat)) or (owner like 'job:%' and substr(owner, 5) not in (select id from jobs)) or (owner like 'flow:%' and substr(owner, 6) not in (select id from flows))`, new Date(Date.now() - 24 * HOUR).toISOString())) this.drop(f.id);
   }
   bytes(id: string): (Kept & { data: Uint8Array }) | null {
     const f = this.sql("select id, name, type, size from files where id = ?", id)[0] as Kept | undefined;

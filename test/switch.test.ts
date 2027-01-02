@@ -182,8 +182,9 @@ test("a bot asks another for something, and only the owner's yes starts it", asy
 test("a Claude task that was renamed and moved to another bot is not shown again once it is off", async () => {
   const save = (enabled: boolean) => use(claude, "save_routines", { routines: [{ id: "trig_old", name: "Ideas_Scan", bot: "claude", enabled }, { id: "trig_mine", name: "Something else", bot: "claude", enabled: false }] });
   const names = async () => (await state()).routines.filter((r: any) => r.bot === "claude").map((r: any) => r.name);
-  await save(true); assert.deepEqual(await names(), ["Ideas_Scan", "Something else"]);
-  await save(false); assert.deepEqual(await names(), ["Something else"]);
+  // Something else belongs to no agent in the agents repo, so it never shows.
+  await save(true); assert.deepEqual(await names(), ["Ideas_Scan"]);
+  await save(false); assert.deepEqual(await names(), []);
 });
 
 test("one agent's answers can be sent without the rest", async () => {

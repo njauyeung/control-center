@@ -118,6 +118,8 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       bot: z.string().describe('The bot that should do it: "claude", "duet", "grok-bot", "muse", "dots", "chatgpt", or one the owner added'), title: z.string().describe("A few words"),
       instructions: z.string().describe("The whole task, ready to start from. That bot sees nothing else, so link what it needs, say where the result goes and what finished looks like"), why: z.string().default("").describe("One sentence for the owner"),
       expires: z.string().optional().describe("YYYY-MM-DD, or never"), from: z.enum(["duet"]).optional().describe("Only for Claude Duet, to say who it is"),
+      stages: z.array(z.object({ bot: z.string(), title: z.string(), instructions: z.string().describe("Everything that stage needs. Its bot sees only this and what earlier stages reported"), ask: z.boolean().default(false).describe("True to wait for the owner's OK first. Always before anything is sent, posted, bought or deleted") })).optional().describe("Only for a job that goes through several bots in order, 2 to 8 stages. Then bot is the first one, and instructions say in a line what it is for"),
+      cron_expression: z.string().optional().describe("Only with stages, for one that repeats, such as CRON_TZ=America/Toronto 30 6 * * 1-5"),
     }),
   }, async (a) => text(await center.askBot(bot, a))),
 

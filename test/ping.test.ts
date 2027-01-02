@@ -74,8 +74,8 @@ test("a job that comes due rings", async () => {
 });
 
 test("schedule changes and messages ring", async () => {
-  await use(muse, "save_routines", { routines: [{ id: "r1", name: "Morning board", bot: "muse", cron_expression: "0 7 * * *", enabled: true }] });
-  const id = (await app.call("state")).body.routines.find((r: any) => r.name === "Morning board").id;
+  await use(muse, "save_routines", { routines: [{ id: "r1", name: "storytelling", bot: "muse", cron_expression: "0 7 * * *", enabled: true }] });
+  const id = (await app.call("state")).body.routines.find((r: any) => r.name === "storytelling").id;
   await step("ask for a pause", () => ok("change", { id, action: "pause", detail: "" }), 1);
   await step("write to Muse", () => ok("say", { text: "Hello", to: ["muse"] }), 2);
   assert.equal((await step("collect both", collect, 0)).count, 2);

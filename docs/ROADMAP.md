@@ -18,7 +18,7 @@ Each step is useful on its own. Don't start one until the step before it is in d
 - [x] **0.24 One line per schedule.** Bot, how often, time, pause and run on one line, with each bot's status on top. Run takes a note for that run only.
 - [x] **0.22 OneDrive.** Bots with no OneDrive link of their own use this app's.
 - [x] **0.34 Usage.** What is left of each plan on the bot cards, every limit in Settings. One press asks every bot.
-- [ ] **0.12 Chains.** Start a step when everything that feeds it has finished, instead of at a set time. Only for steps the owner has turned on.
+- [x] **0.37 Chains.** Jobs that go through several bots in order, by hand or planned by Claude. Replaces the steps on the map.
 - [ ] **0.10 Trends.** Keep daily run and queue counts to show what is growing.
 - [ ] **1.0 Shareable.** A one-click deploy button, a sample agents repo, a public demo with made-up data, and a licence.
 

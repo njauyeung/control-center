@@ -190,7 +190,7 @@ export class Work {
     if (!title || !what) throw new Refused("Give a title and the whole instructions. Nothing was added.");
     if (old && old.status !== "closed") return { id: old.id, already: true };
     const id = this.newId("you", HANDOFFS, title);
-    this.put("you", HANDOFFS, id, old ? `${ref}:${id}` : ref, scrub({ schema: 1, agent: HANDOFFS, sent_by: sentBy, title, action: `Start it on ${str(v.bot_name, 60) || bot}`, draft: what, source: { system: "control-center", ref }, details: { suggestion: { kind: "handoff", bot, applies_to: [bot], why: str(v.why, 500), said: "" } } }), today(), expiry(HANDOFFS, v.expires, limits));
+    this.put("you", HANDOFFS, id, old ? `${ref}:${id}` : ref, scrub({ schema: 1, agent: HANDOFFS, sent_by: sentBy, title, action: v.flow ? "Check its stages, then start it" : `Start it on ${str(v.bot_name, 60) || bot}`, draft: what, source: { system: "control-center", ref }, details: { suggestion: { kind: "handoff", bot, applies_to: [bot], why: str(v.why, 500), said: "", ...(v.flow && { flow: v.flow }) } } }), today(), expiry(HANDOFFS, v.expires, limits));
     return { id, already: false };
   }
 

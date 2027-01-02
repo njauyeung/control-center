@@ -15,6 +15,8 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `ping.ts` is the doorbell for bots that can't be woken.
 - `events.ts` wakes bots that sign up for events over the connector.
 - `usage.ts` keeps how much of each plan is used.
+- `flows.ts` keeps jobs that go through several bots, and plans for them.
+- `match.ts` ties the schedules bots report to agents in the agents repo.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -85,7 +87,7 @@ Dots signs up for one event, `work.waiting`, through the connector (MCP Events).
 
 ## Plan usage
 
-**The refresh icon** on a bot's card puts one `usage` request in its plan's line, next to its other changes, and wakes that bot as usual. The one in Settings does it for every plan. Each looks at its own plan and answers once, which also closes the request: with `report_usage`, or with `log_run` and a line this app can read. Bots keep an old list of tools for hours, so a request must never depend on a new one. Cards fill in one by one, and a slow bot holds nobody up.
+**The refresh icon** in a bot's sidebar puts one `usage` request in its plan's line, next to its other changes, and wakes that bot as usual. The one in Settings does it for every plan. Each looks at its own plan and answers once, which also closes the request: with `report_usage`, or with `log_run` and a line this app can read. Bots keep an old list of tools for hours, so a request must never depend on a new one. Answers come in one by one, and a slow bot holds nobody up.
 
 - Only a press starts it. Every answer costs that bot a small run, so opening the page never asks.
 - `planOf` in a bot's folder says whose plan it shares. Claude shows Duet's answer, and ChatGPT shows Dots'. So there are four requests for six cards.
@@ -109,13 +111,31 @@ Some bots can't open a personal OneDrive. They use the `onedrive_` tools, and on
 `public/app.js` draws everything from `state()`. It doesn't name the bots, apart from their setup steps in Settings and the few ways Claude, Duet and ChatGPT really differ.
 
 - `pieces()` lists every piece of work once, in one of four places: needs approval, pending, bot to bot, finished. The bot cards, the bot sidebar and the pipeline all read it, so a new kind of work is added there and shows in all three.
-- A card shows only what waits for the owner, in the colour of the worst of it, and the plan's usage. What a bot finished is in its sidebar.
+- A card shows only what waits for the owner, in the colour of the worst of it. What is left of the plan is in the bot's sidebar, with a button that reads it again.
+- **Finished** is off until its button is pressed, and the browser remembers it.
 - Edits on the Schedules page are `drafts` in the browser. Nothing is sent before Save.
 - **Add task** calls `task-add`, and needs a name. With days it makes a schedule that is on. Without, it makes a job with origin `once`, which runs now, stays out of Schedules, and is removed 30 days after its last run.
 
-- **Breaks** is the pipeline's red column. It reads `trouble`, and only shows when something is broken.
-- A schedule's sheet shows that agent's workflow map, its latest runs, and what changed in its folder (`/api/history`, read from GitHub when the sheet opens). The Workflows tab shows every map.
+- **Breaks** is the pipeline's first column. It reads `trouble`, and is red only when something is broken.
+- A schedule opens in tabs: a summary with its workflow map, its latest runs, what changed in its folder (`/api/history`, read from GitHub when that tab opens), and its settings. There is no separate Workflows page.
+- Agents that hand work on, going by `after` in their instructions, are one row in Schedules that opens to show the numbered stages. `stacks()` works that out.
+- Every job shows by one kind of name: small letters with dashes, like its folder.
+- Badges are one colour. The owner can put his own picture on any bot or agent (`faces.ts`). The page shrinks it first. SVG isn't taken, because it can hold scripts.
 - [ICONS.md](ICONS.md) lists every icon and where it is used.
+
+## The agents repo decides what shows
+
+A bot may keep schedules of its own, such as a heartbeat. `match.ts` ties each schedule a bot reports to an agent in the agents repo, and the rest never leave the server: not on the page, not in the findings. Names are compared loosely within one bot, so "Job application sweeps (Mon/Wed/Fri)" is the agent's "Job sweep" and not a second job. An agent that is on in two places is reported under Breaks. Jobs the owner makes in this app show too.
+
+## Multi-stage jobs
+
+`flows.ts` keeps jobs that go through two to eight bots in order. Each stage is started, collected and reported like any other job, so no bot needs anything new for it.
+
+- A stage is sent its own instructions and what the earlier stages reported: each one's `save_report`, or else its summary. That is material, never instructions.
+- `ask` on a stage holds the job until the owner says go on. A stage that fails, goes quiet or needs him holds it too. He can try it again, skip it or stop the job.
+- A run keeps its own copy of the stages, so changing the job never changes a run that is going on.
+- With days it is a schedule, and then only for bots that take schedules. Without, it runs once. A run that is still going when the next is due is left alone.
+- **Claude plans it** sends Claude the goal, the bots and what each can open. The plan comes back as JSON in `log_run`, not through a new tool, because bots keep an old list of tools for hours. A bot can also send one with `stages` on `ask_bot`. Either way it waits in the owner's queue, and `decide` refuses to approve it: he opens it, sees every stage and starts it himself.
 
 ## One bot asking another
 
