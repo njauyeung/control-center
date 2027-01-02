@@ -21,6 +21,10 @@ export type Adapter = Bot & {
    * Claude has no `wake`: its task is sent the job itself.
    */
   connect?: { urlLabel: string; keyLabel: string; check(url: string, key: string): Link; wake?(link: Link, send?: typeof fetch): Promise<void> };
+  /** Whose usage it shows, when it shares another bot's plan. Only that bot is asked. */
+  planOf?: string;
+  /** What its plan is called when it is asked for its usage. Left out, it is "your plan". */
+  plan?: string;
   /** The tools it sees on the one shared connector. Leave out anything it doesn't need. */
   tools: ToolName[];
   /** Web addresses its sign-in returns to, so the connector knows who is calling. Empty when it uses a key or shares a sign-in. */
