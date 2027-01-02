@@ -5,6 +5,7 @@ import { adapter, type Bot, BOTS, FALLBACK_BOT, KEY_PREFIX } from "./bots/index.
 import { HOW_HERE, HOW_HUB, HUB, LISTEN } from "./bots/duet/channels.ts";
 import { HOW, REPORT, testFor, TALK } from "./bots/shared.ts";
 import { type Action, ACTIONS, checkWhen, describe, fromCron, type Job, type Link, type Model, MODELS, nextRun, type Problem, UserError } from "./jobs.ts";
+import { type Ask as EventAsk, Subscribers } from "./events.ts";
 import { Doorbell, type Ping } from "./ping.ts";
 import { checkEndpoint, type Keys, makeKeys, nudge } from "./push.ts";
 import { type Agent, type Finding, findings, fromPrompt, type Queues, readQueues, type Routine, type Scan, scan, schedule, withQueues, stuck, type Item, type Task, urgentFirst } from "./scan.ts";
@@ -53,6 +54,7 @@ export class Center extends DurableObject<Env> {
   private work = new Work((q, ...a) => this.sql(q, ...a));
   private chat!: Chat;
   private bell!: Doorbell;
+  private ears!: Subscribers;
   private drive = new OneDrive({ get: (k) => this.get(k), set: (k, v) => this.set(k, v) }, (why) => this.notify("problems", "OneDrive disconnected", why, "settings"));
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -105,6 +107,7 @@ export class Center extends DurableObject<Env> {
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'bot'")) this.sql("alter table job_runs add column bot text not null default 'claude'");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'note'")) this.sql("alter table job_runs add column note text not null default ''");
     if (!this.one("select 1 from pragma_table_info('job_runs') where name = 'ran_on'")) this.sql("alter table job_runs add column ran_on text not null default ''");
+    this.ears = new Subscribers((q, ...a) => this.sql(q, ...a));
     this.bell = new Doorbell((q, ...a) => this.sql(q, ...a));
     if (this.bell.fresh) this.countPickers();
   }
@@ -173,7 +176,7 @@ export class Center extends DurableObject<Env> {
     return this.sql("select b.*, s.at seen, k.bot has_key, l.url link, l.tested from bots b left join seen s on s.bot = b.id left join keys k on k.bot = b.id left join links l on l.bot = b.id order by pos").map((b) => {
       const c = adapter(b.id)?.connect;
       return { id: b.id as string, name: b.name as string, home: b.home as string, seen: (b.seen ?? "") as string, hasKey: !!b.has_key, linked: !!b.link, tested: (b.tested ?? "") as string,
-        starts: adapter(b.id)?.starts ?? "check-in", runs: !!adapter(b.id)?.runs, door: adapter(b.id)?.door?.path ?? "/mcp", connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
+        starts: adapter(b.id)?.starts ?? "check-in", runs: !!adapter(b.id)?.runs, door: adapter(b.id)?.door?.path ?? "/mcp", listens: this.ears.until(b.id), connect: c ? { urlLabel: c.urlLabel, keyLabel: c.keyLabel } : null };
     });
   }
   private bot(id: string): Bot {
@@ -443,6 +446,12 @@ export class Center extends DurableObject<Env> {
   }
   /** The work is already waiting, so a wake-up that fails loses nothing. The bot can still collect it later. */
   private async wake(bot: string, unattended: boolean) {
+    if (adapter(bot)?.events) {
+      if (await this.ears.ring(bot, this.waitingFor(bot))) return;
+      const why = `${this.bot(bot).name} couldn't be woken. The work is waiting for it, and this app tries again within half an hour.`;
+      if (!unattended) throw new UserError(why);
+      return this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
+    }
     const link = this.one("select url, key from links where bot = ? and url <> ''", bot), wake = adapter(bot)?.connect?.wake;
     if (!link || !wake) return;
     try { await wake({ url: link.url, key: link.key }); } catch (e) {
@@ -451,6 +460,10 @@ export class Center extends DurableObject<Env> {
       await this.notify("problems", `I couldn't wake ${this.bot(bot).name}`, why, "settings");
     }
   }
+  /** What was sent to a bot and not collected yet. Open tasks don't count, because they stay open after it has seen them. */
+  private waitingFor(bot: string): number { return ["job_runs", "changes", "decisions"].reduce((n, t) => n + (this.one(`select count(*) c from ${t} where bot = ? and status = 'queued'`, bot)!.c as number), 0); }
+  subscribe(bot: string, a: EventAsk) { return this.ears.add(bot, a); }
+  unsubscribe(bot: string, url: string) { this.ears.drop(bot, url); }
   private async store(j: Job) {
     this.sql("insert or replace into jobs values(?,?,?)", j.id, JSON.stringify(j), j.on ? nextRun(j.when, Date.now()) : 0);
     this.countPickers();
@@ -782,6 +795,7 @@ export class Center extends DurableObject<Env> {
     if (bot === "duet") return { error: "Duet channels use wait_for_work instead." };
     if (!this.bots().some((b) => b.id === bot)) return { error: `There is no bot "${bot}".` };
     this.saw(bot);
+    this.ears.collected(bot);
     const jobs = this.takeJobs(bot), at = now();
     // One Grok bot can't change another's schedules, so it only gets its own.
     const mine = this.sql("select * from changes where bot = ? and status = 'queued' and (owner = '' or owner = ?) order by at", bot, reporter);
@@ -1115,6 +1129,9 @@ export class Center extends DurableObject<Env> {
       this.sql("update channels set state = 'stopped' where name = ?", c.name);
       await this.notify("problems", `${c.name} stopped listening`, "Your answers will wait. Send its message again from Settings, Duet.", "settings");
     }
+    // A wake-up that got lost is sent again, a few times at most.
+    for (const b of BOTS) if (b.events && this.waitingFor(b.id)) await this.ears.ring(b.id, this.waitingFor(b.id));
+    for (const b of this.ears.expire()) await this.notify("problems", `${this.bot(b).name} stopped listening`, "New work will wait. Send it the message in Settings again.", "settings");
     this.sql("delete from waits where made < ?", before(8 * 24 * 60));
     this.chat.clean(before(180 * 24 * 60));
     // Answers to queue items are kept for good. Tests and instructions aren't.

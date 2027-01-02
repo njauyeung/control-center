@@ -8,6 +8,8 @@ export type Adapter = Bot & {
   starts: "now" | "check-in" | "listens";
   /** True for an always-on agent, which schedules can be given to. The others stay connected, but are for building and chat. */
   runs?: true;
+  /** True when it can sign up over the connector to be told that work is waiting. See events.ts. */
+  events?: true;
   /** Its own address, for a bot that shares another one's sign-in. Only calls signed in as that bot count as this one there. */
   door?: { path: string; shares: string };
   /**

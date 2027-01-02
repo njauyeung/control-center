@@ -632,7 +632,7 @@ const talk = { to: new Set(), agent: "", low: false };
 /** How long a bot took, so a slow one shows. */
 const took = (m, d) => { const s = Math.round((Date.parse(d.at) - Date.parse(m.at)) / 1000); return !(s >= 0) ? "" : s < 90 ? ` in ${s} sec` : s < 5400 ? ` in ${Math.round(s / 60)} min` : ` in ${Math.round(s / 3600)} hr`; };
 const coarse = matchMedia("(pointer:coarse)");
-const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", dots: "At its next check-in", chatgpt: "When you ask ChatGPT to collect its work" };
+const HOW_SOON = { claude: "Starts a run now", duet: "Everything gets it within a minute", "grok-bot": "Wakes it now", muse: "At its next check-in", dots: "Wakes it now, once it listens", chatgpt: "When you ask ChatGPT to collect its work" };
 function chat() {
   const to = talk.to, all = S.reach.filter((b) => b.can);
   for (const id of to) if (!all.some((b) => b.id === id)) to.delete(id);
@@ -641,7 +641,7 @@ function chat() {
     !to.size && el("option", { value: "", selected: true, disabled: true }, "Send to…"), all.length > 1 && el("option", { value: "all", selected: everyone }, "All bots"),
     [...S.reach].sort((a, b) => b.can - a.can).map((b) => el("option", { value: b.id, selected: b.id === one && !everyone, disabled: !b.can }, b.can ? b.name : `${b.name} (not set up)`)));
   const shown = S.chat.filter((m) => !to.size || (m.who === "you" ? m.to.some((d) => to.has(d.bot)) : to.has(m.who)));
-  const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", dots: "is waiting for its next check-in", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
+  const note = (d, m) => ({ queued: d.note || { muse: "is waiting for its next check-in", dots: "is waiting to be picked up", chatgpt: "is waiting for you to ask it there" }[d.bot] || "will get it in a moment", started: "has it", ok: `answered${took(m, d)}`, waiting: `has a question${took(m, d)}`, failed: d.note || "couldn’t do it" }[d.status]);
   const line = (m) => (d) => el("p", { class: "m s" }, dot({ ok: "green", waiting: "amber", failed: "red", started: "amber" }[d.status] ?? ""), `${name(d.bot)} `, note(d, m), d.status === "queued" && [" · ", el("button", { class: "more s", type: "button", onclick: change("undecide", { id: d.id }, "Taken back") }, "Take it back")]);
   const row = (m) => m.who === "you" ? el("div", { class: "mine" }, el("div", { class: "msg you" }, m.body), m.to.map(line(m)), el("p", { class: "m s" }, [m.agent && `For ${m.agent}`, when(m.at)].filter(Boolean).join(" · ")))
     : el("div", { class: "theirs" + (m.seen ? "" : " fresh") }, el("p", { class: "s" }, el("strong", {}, name(m.who)), el("span", { class: "m" }, ` · ${[m.agent, when(m.at)].filter(Boolean).join(" · ")}`)), el("div", { class: "read" }, md(m.body)));
@@ -744,7 +744,7 @@ const V = {
     };
     const has = (id) => S.routines.some((r) => r.bot === id), T = S.setup;
     /** The last steps are the same for every bot: paste what it needs, then prove it reports back. */
-    const prove = (b) => { const t = S.jobRuns.find((r) => !r.job && r.bot === b.id), ok = !b.connect || b.linked; return el("li", {}, b.starts === "now" ? "Test it." : `Test it, then run the check-in in ${b.name}, or wait for the next one.`, el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: b.tested ? "btn" : "btn pri", type: "button", disabled: !ok, onclick: change("runner-test", { bot: b.id }, b.starts === "now" ? "Test sent" : "Waiting for its next check-in") }, b.tested ? "Test again" : "Test it"), el("span", { class: "m s" }, b.tested ? `Ready since ${when(b.tested)}` : ok ? "Not tested yet" : "Paste its webhook first")), t && runRow(t)); };
+    const prove = (b) => { const t = S.jobRuns.find((r) => !r.job && r.bot === b.id), ok = !b.connect || b.linked; return el("li", {}, b.starts === "now" || b.listens ? "Test it." : `Test it, then run the check-in in ${b.name}, or wait for the next one.`, el("div", { class: "bar", style: "margin:8px 0" }, el("button", { class: b.tested ? "btn" : "btn pri", type: "button", disabled: !ok, onclick: change("runner-test", { bot: b.id }, b.starts === "now" || b.listens ? "Test sent" : "Waiting for its next check-in") }, b.tested ? "Test again" : "Test it"), el("span", { class: "m s" }, b.tested ? `Ready since ${when(b.tested)}` : ok ? "Not tested yet" : "Paste its webhook first")), t && runRow(t)); };
     const paste = (b) => el("li", {}, `Copy the ${b.connect.urlLabel.toLowerCase()} and ${b.connect.keyLabel.toLowerCase()} from the routine and paste them here. Never put the key in a chat.`,
       form("runner", (f) => ({ bot: b.id, url: val(f, "url"), key: val(f, "key") }), "Saved. Test it next.", field(b.connect.urlLabel, { name: "url", type: "url", required: true, autocomplete: "off" }), field(b.connect.keyLabel, { name: "key", type: "password", required: true, autocomplete: "off" }), el("div", { class: "bar" }, el("button", { class: b.linked ? "btn" : "btn pri" }, b.linked ? "Replace" : "Save"), b.linked && el("button", { class: "btn", type: "button", onclick: change("runner-drop", { bot: b.id }, "Disconnected") }, "Disconnect"))));
     const guide = {
@@ -769,7 +769,9 @@ const V = {
         el("li", {}, "On a computer, open ChatGPT’s Plugins page, press the plus button, then Add custom MCP server. Name it Control Center Dots and paste this as the Server URL. Keep the plugin you have for ChatGPT.", el("pre", { style: "margin:8px 0" }, at), el("div", { class: "bar", style: "margin:8px 0" }, copy(at, "Copy address"), link(b.home, "Open Plugins"))),
         el("li", {}, "Choose OAuth and leave any client ID or secret empty. Accept the warning, press Create as a plugin, install it, and sign in with your Control Center password."),
         step("Send this to your dot, not in a regular chat.", T.dots.hello),
-        step("Press Test it below, then send your dot this. It checks in every hour and collects its work.", T.dots.work), prove(b)),
+        step("Send your dot this, so this app can wake it when there is work.", T.dots.watch),
+        el("li", {}, el("p", { class: "s" }, dot(b.listens ? "green" : ""), b.listens ? `Listening. It renews by itself before ${when(b.listens)}.` : "Not listening yet. Refresh this page after your dot says it subscribed.")), prove(b)),
+        fold("dots-slow", el("h3", { class: "m" }, "If it can’t subscribe"), step("Refresh the plugin in ChatGPT, check that work.waiting is listed on its page, and send the message again. If it still can’t, send this. It looks for work every 3 hours, and uses part of your dot’s limit each time.", T.dots.work)),
         el("p", { class: "m s" }, "If the line above still says Not set up after step 3, the dot used the wrong plugin. Ask it to use Control Center Dots.")]; },
       muse: (b) => el("ol", { class: "steps" }, el("li", {}, "Make a key and copy it.", keyPart(b)), step("Send Muse this. When its secure prompt opens, paste the key there, never in the chat.", T.muse.connect, link(b.home, "Open Muse")), step("Send it this, so its schedules show here.", T.muse.report), step("Send it this, so it checks in twice a day.", T.muse.work), prove(b)),
     };

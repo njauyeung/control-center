@@ -12,6 +12,7 @@ bots, over MCP ──> mcp.ts              │  └────> tar.ts + scan.t
 - `work.ts` is the live queue: one table for what waits for the owner and what bots leave each other, and every rule about it.
 - `chat.ts` keeps what the owner and the bots write to each other.
 - `ping.ts` is the doorbell for bots that can't be woken.
+- `events.ts` wakes bots that sign up for events over the connector.
 - `jobs.ts` works out when jobs are due.
 - `bots/` has one folder per bot: how it is started, which tools it sees and how to set it up. `tools.ts` defines each tool once.
 - `waits.ts` keeps calls open for Duet channels, so they wake when the owner answers.
@@ -65,6 +66,14 @@ Muse can't be woken, so something on its side polls `GET /api/muse/ping` every m
 - So start a run when `version` has changed **and** `pending` is above 0. On `version` alone, every run would cause a second, empty one.
 - Database triggers move it, in the same write as the change. A new kind of work that `get_work` hands over needs its table added in `ping.ts`.
 - An answer counts once the owner sends it. While it is held in Pending, `get_work` wouldn't hand it over either.
+
+## Waking Dots
+
+Dots signs up for one event, `work.waiting`, through the connector (MCP Events). This app checks that the address it gives answers, keeps the sign-up until it runs out, and sends a signed note when work arrives. The note is only a count.
+
+- Each note can cost the bot a run. So there is one until the bot calls `get_work`, and a lost one is repeated at most twice, by the half-hourly check.
+- Only the newest sign-up rings. An address that answers 410 is forgotten.
+- OpenAI follows a draft of the spec, so the `events` capability and the error codes are the draft's. All of it is in `events.ts`.
 
 ## Rules and fixes
 
