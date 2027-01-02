@@ -50,6 +50,7 @@ const panel = (id, title, sub, ...kids) => el("section", { id, class: "box" }, e
 const cell = (...kids) => el("div", { class: "cell" }, kids);
 /** Every page has the same one. */
 const ICON = {
+  redo: '<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4.500H15"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   bin: '<path d="M4 7h16M9 7V4.500h6V7M6 7l1 13h10l1-13M10 11v5.500M14 11v5.500"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>',
   shrink: '<path d="M4 10h6V4M20 10h-6V4M4 14h6v6M20 14h-6v6"/>', grow: '<path d="M4 9.500V4h5.500M20 9.500V4h-5.500M4 14.500V20h5.500M20 14.500V20h-5.500"/>', doc: '<path d="M7 3.500h7l4 4V20.500H7zM14 3.500v4h4M10 12.500h5M10 16h5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', inn: '<path d="M12 4v10M8 10.500l4 4 4-4M5 19.500h14"/>', bot: '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.500M9 13v1M15 13v1"/>', hand: '<path d="M4 12.500l5 5L20 6.500"/>', outt: '<path d="M12 15V5M8 8.500l4-4 4 4M5 19.500h14"/>', link: '<path d="M5 12h13M13 7l5 5-5 5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
@@ -803,9 +804,33 @@ function deckOf(key, bots, cards) {
   const dots = bots.map((b) => el("button", { type: "button", "aria-label": b.name }));
   return el("div", { class: "pilebox" }, pile(key, cards, dots), el("div", { class: "dots2" }, dots));
 }
+/** The last reading of a bot's plan. A limit that has reset since then no longer says anything about now. */
+const reading = (id) => S.usage.readings.find((u) => u.bot === S.usage.from[id]);
+const span = (ms) => { const m = Math.max(1, Math.ceil(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`; };
+const ago = (t) => { const ms = Date.now() - Date.parse(t); return ms < 6e4 ? "just now" : `${span(ms)} ago`; };
+/** The countdown, kept current by the clock below without drawing the page again. */
+const untilReset = (t) => { const ms = Date.parse(t) - Date.now(); return ms > 0 ? `Resets in ${span(ms)}` : "Reset since, refresh to see"; };
+setInterval(() => { for (const e of document.querySelectorAll("[data-resets]")) e.textContent = untilReset(e.dataset.resets); }, 30_000);
+/** One limit: what is left, a bar and the countdown. */
+function limit(m, label = m.label) {
+  const over = m.resets && Date.parse(m.resets) <= Date.now(), left = 100 - m.used;
+  return [el("span", { class: "lim-t s" }, el("span", { class: "m" }, label), el("strong", { class: "num" }, over ? "–" : `${left}% left`)),
+    el("span", { class: "meter" + (over ? "" : left <= 10 ? " red" : left <= 30 ? " amber" : ""), role: "img", "aria-label": over ? "Not known since it reset" : `${left}% left` }, el("i", { style: `width:${over ? 0 : left}%` })),
+    el("span", { class: "s m lim-r", ...(m.resets && { "data-resets": m.resets, title: when(m.resets) }) }, m.resets ? untilReset(m.resets) : m.detail)];
+}
+/** The card shows the weekly limit, or the one that resets last. Every limit is in Settings. */
+function cardUsage(id) {
+  const u = reading(id), m = [...(u?.meters ?? [])].sort((a, b) => /week/i.test(b.label) - /week/i.test(a.label) || (b.resets || "").localeCompare(a.resets || ""))[0], asking = S.usage.asking.includes(S.usage.from[id]);
+  const at = m ? limit(m, "Usage") : [el("span", { class: "lim-t s" }, el("span", { class: "m" }, "Usage"), el("span", { class: "m" }, "–")), el("span", { class: "meter" }), el("span", { class: "s m lim-r", title: u?.problem ?? "" }, u?.problem || "Not read yet")];
+  if (asking) at[2] = el("span", { class: "s m lim-r" }, "Asking now");
+  return el("span", { class: "lim on-card" }, at);
+}
+const usageAt = () => S.usage.readings.map((u) => u.at).filter(Boolean).sort().at(-1);
+/** Asks every bot at once. It only ever runs when pressed, never when the page opens. */
+const usageTap = () => { const on = S.usage.asking.length > 0, b = tap("redo", on ? "Asking for usage" : `Refresh usage${usageAt() ? `. Last read ${ago(usageAt())}` : ""}`, on ? null : act(async () => { const { asked } = await api("usage", {}); await load(); say(`Asked ${n(asked, "bot")}`); })); b.classList.toggle("turn", on); return b; };
 /** One card per bot. On a phone they are a pile: swipe to go through it, tap to open one. */
 function team(all) {
-  const cards = S.bots.map((b) => { const h = health(b, all); return el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + h.c }, dot(h.c), h.t), el("strong", {}, b.name), el("span", { class: "s m now" }, h.busy.length ? h.busy[0].title : h.wait ? `${h.wait} waiting for you` : canRun(b.id) ? "Nothing waiting" : "Connect it in Settings"), el("span", { class: "s nums2" }, el("span", { class: "m" }, `${h.open} open`), el("span", {}, h.mine.length ? `${h.pct}%` : "")), meter(h)); });
+  const cards = S.bots.map((b) => { const h = health(b, all); return el("button", { class: "mate", type: "button", onclick: () => botSheet(b.id) }, face(b.id, BOT, "big2"), el("span", { class: "state " + h.c }, dot(h.c), h.t), el("strong", {}, b.name), el("span", { class: "s m now" }, h.busy.length ? h.busy[0].title : h.wait ? `${h.wait} waiting for you` : canRun(b.id) ? "Nothing waiting" : "Connect it in Settings"), el("span", { class: "s nums2" }, el("span", { class: "m" }, `${h.open} open`), el("span", { class: "m" }, h.done ? `${h.done} done` : "")), cardUsage(b.id)); });
   return deckOf("bots", S.bots, cards);
 }
 /** Who the next message goes to. The same choice decides whose messages show. */
@@ -922,7 +947,7 @@ const V = {
     const steps = [["Connect your agents repo", S.repo, "repo"], ["Let Claude report to this app", S.bridged, "connector"], ["Let this app start Claude", B("claude")?.tested, "bot-claude"], ["Turn on phone notifications", S.phones, "alerts"]];
     const left = steps.filter((s) => !s[1]).length, all = S.repo ? pieces() : [], you = all.filter((x) => x.col === "you").length;
     for (const k of ["bot", "agent"]) if (pf[k] && !(k === "bot" ? S.bots.some((b) => b.id === pf.bot) : S.agents.some((a) => a.name === pf.agent))) pf[k] = "";
-    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "")];
+    const out = [head("Overview", S.repo ? `${n(you, "item")} ${you === 1 ? "needs" : "need"} you` : "", S.repo && usageTap())];
     if (left) out.push(el("div", { class: "todo" }, el("h3", {}, `Finish setting up: ${n(left, "step")} left`), el("ul", {}, steps.filter((s) => !s[1]).map(([t, ok, id]) => el("li", {}, el("span", {}, t), !ok && el("button", { class: "btn", onclick: () => setup(id) }, "Set up"))))));
     if (!S.repo) return out;
     out.push(team(all));
@@ -1051,6 +1076,9 @@ const V = {
         S.bots.map((b) => fold("bot-" + b.id, line(b.name, (([c, t]) => el("span", {}, dot(c), t))(status(b)), el("span", { class: "m s seen" }, b.seen && `Last connected ${when(b.seen)}`)),
           el("div", { class: "in" }, guide[b.id] ? guide[b.id](b) : [el("p", {}, `Add the connector to ${b.name}, or give it a key. Then ask it to call save_routines with bot “${b.id}” and every schedule it has.`), keyPart(b), el("button", { class: "btn", onclick: act(async () => { if (confirm(`Remove ${b.name}?`)) { await api("bot-remove", { id: b.id }); await load(); } }) }, `Remove ${b.name}`)]))),
         fold("add-bot", line("Add another bot"), form("bot-add", (f) => ({ name: val(f, "name"), home: val(f, "home") }), "Added", field("Name", { name: "name", required: true }), field("Web address, optional", { name: "home", type: "url", placeholder: "https://" }), el("div", { class: "bar" }, el("button", { class: "btn pri" }, "Add"))))),
+      box("usage", "Usage", "What is left of each plan. Each bot reports its own when you ask.",
+        line("Last read", usageAt() ? ago(usageAt()) : "Not yet", usageTap()),
+        S.bots.filter((b) => S.usage.from[b.id] === b.id).map((b) => { const u = reading(b.id), who = S.bots.filter((x) => S.usage.from[x.id] === b.id).map((x) => x.name).join(" and "); return el("div", { class: "line use" }, el("span", { class: "lab" }, who), el("div", { class: "val lims" }, u?.meters.map((m) => el("div", { class: "lim" }, limit(m), m.resets && m.detail && el("span", { class: "s m" }, m.detail))), !u?.meters.length && el("span", { class: "m" }, u?.problem || "Not read yet"), u?.meters.length > 0 && (u.problem || Date.parse(usageAt()) - Date.parse(u.at) > 6e5) && el("p", { class: "s m" }, [u.problem, `Read ${ago(u.at)}`].filter(Boolean).join(". ")))); })),
       box("repo", "Repos", "Where your agents’ instructions and tasks live. They are only ever read.",
         S.repo && [line("Agents", S.repo), line("Queue", S.queueRepo || "In the agents repo"), line("Preferences", S.prefsRepo || "None"), line("GitHub token", "Saved, read-only"), line("Last read", when(S.scanned))],
         fold("repo-edit", line(S.repo ? "Change repos or token" : "Connect your repos"), form("repo", (f) => ({ repo: val(f, "repo"), queue: val(f, "queue"), prefs: val(f, "prefs"), token: val(f, "token") }), "Connected", field("Agents repo", { name: "repo", value: S.repo, placeholder: "owner/my-agents", required: true, autocapitalize: "off" }), field("Queue repo, if tasks have their own", { name: "queue", value: S.queueRepo, placeholder: "owner/my-queue", autocapitalize: "off" }), field("Preferences repo, if you keep one", { name: "prefs", value: S.prefsRepo, placeholder: "owner/my-preferences", autocapitalize: "off" }), field("GitHub token, read-only", { name: "token", type: "password", autocomplete: "off", placeholder: S.repo ? "Saved. Paste a new one to replace it." : "github_pat_…" }),
@@ -1130,7 +1158,7 @@ function go(to) {
   drawTalk();
   $("sheet")?.redraw?.();
   // While something is running, keep the page fresh, but never while you are typing.
-  if (S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some(busy) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
+  if (S.usage.asking.length || S.jobRuns.some((r) => r.status === "started" && busy(r)) || S.pending.some(busy) || S.changes.some((c) => c.action !== "usage" && busy(c)) || S.asks.some(busy) || S.chat.some((m) => m.to.some(busy)) || busy(S.hub.test) || (view === "settings" && open.has("bot-duet") && S.hub.state !== "listening")) poll = setTimeout(function tick() { if (document.hidden || document.activeElement?.matches("input,textarea:not(#say),select") || document.querySelector(".form")?.offsetParent || document.querySelector(".once") || [...document.querySelectorAll("main form textarea:not(#say),main form input")].some((t) => t.value !== t.defaultValue)) poll = setTimeout(tick, 8000); else load(); }, 8000);
 }
 function gate(setPassword) {
   clearTimeout(poll); S = null; $nav.hidden = true; drawTalk();

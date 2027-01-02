@@ -16,7 +16,7 @@ const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHin
 export const QUEUE = ["add_to_queue", "read_queue", "change_item", "suggest", "leave_task", "claim_task", "finish_task", "ask_bot", "get_file"] as const;
 /** For bots that can't reach the owner's OneDrive themselves. */
 export const ONEDRIVE = ["onedrive_list", "onedrive_search", "onedrive_read", "onedrive_write", "onedrive_make_folder", "onedrive_move"] as const;
-export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "list_agents" | "get_agent" | "get_health";
+export type ToolName = (typeof QUEUE)[number] | (typeof ONEDRIVE)[number] | "reply" | "wait_for_work" | "get_work" | "save_job" | "log_run" | "save_report" | "report_problem" | "save_routines" | "report_access" | "report_usage" | "list_agents" | "get_agent" | "get_health";
 export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
   wait_for_work: ({ server, center, waits }) => server.registerTool("wait_for_work", {
     title: "Wait for the owner", annotations: write,
@@ -178,6 +178,15 @@ export const TOOLS: Record<ToolName, (c: Context) => unknown> = {
       bot_file: z.string().optional().describe("The whole text of bots/<you>.md, only if you had to write one"), bot: z.enum(["claude", "duet"]).optional().describe("Only without an id, for Claude Duet to say who it is"),
     }),
   }, async (a) => text(await center.reportAccess(bot, a))),
+
+  report_usage: ({ server, center, bot }) => server.registerTool("report_usage", {
+    title: "Report plan usage", annotations: write,
+    description: "Tell Control Center how much of your own plan is used and when it resets. Use it when a \"usage\" request asks. Only send numbers you can see now, never an estimate. This answers the request, so no log_run is needed.",
+    inputSchema: z.object({
+      limits: z.array(z.object({ name: z.string().describe("Such as Weekly or 5-hour"), used_percent: z.number().describe("How much is used, 0 to 100. If you see what is left, subtract it from 100"), resets_at: z.string().optional().describe("With its offset, such as 2027-01-03T16:00:00-05:00. Leave it out if you don't know"), detail: z.string().default("").describe("Anything short worth adding") })).default([]),
+      problem: z.string().default("").describe("Only if you can't see it: why, in a few words"),
+    }),
+  }, async (a) => text(await center.reportUsage(bot, a))),
 
   onedrive_list: ({ server, center, bot }) => server.registerTool("onedrive_list", {
     title: "List a OneDrive folder", annotations: read,

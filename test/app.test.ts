@@ -107,7 +107,7 @@ test("Claude connects, and must reach every model before use", async () => {
   claudeKey = key;
   bot = new Client({ name: "test", version: "1" });
   await bot.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
-  assert.equal((await bot.listTools()).tools.length, 20);
+  assert.equal((await bot.listTools()).tools.length, 21);
   await app.call("phone-add", { endpoint: "https://web.push.apple.com/abc" });
   assert.equal((await app.call("runner", { url: "https://api.anthropic.com/v1/claude_code/routines/trig_o/fire", key: "sk-ant-oat01-one" })).status, 200);
   const test = async (summary: string) => { await app.call("runner-test", {}); await tool("log_run", { agent: lastRun().run_id, status: "ok", summary }); return (await state()).bots[0].tested; };

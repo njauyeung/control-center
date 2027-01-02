@@ -6,7 +6,7 @@ import { check, wake } from "./start.ts";
 export const grokBot: Adapter = {
   id: "grok-bot", name: "Grok Bot", home: "https://grok.com/bot", starts: "now", soon: "Wakes it now", runs: true, signsInFrom: ["cursor.com"],
   connect: { urlLabel: "Webhook address", keyLabel: "Key", check, wake },
-  tools: ["get_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
+  tools: ["get_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "report_usage", "list_agents", "get_agent", "get_health"],
   setup: {
     connect: "Add a custom MCP server called control-center at {url}",
     work: `Create a routine called Control Center work with a webhook trigger and no schedule, and these instructions: ${collect("grok-bot")} Don't show me its key in chat.`,

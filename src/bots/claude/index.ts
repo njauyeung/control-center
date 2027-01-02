@@ -5,7 +5,9 @@ import { checkLink } from "./start.ts";
 export const claude: Adapter = {
   id: "claude", name: "Claude", home: "https://claude.ai/code/routines", starts: "now", soon: "Starts a run now", signsInFrom: ["claude.ai", "claude.com"],
   connect: { urlLabel: "Fire URL", keyLabel: "Token", check: checkLink },
+  // A cloud run can't see the plan's limits: Claude Code's /usage only shows that run there. Tested 2027-01-02. So Duet is asked.
+  planOf: "duet",
   // wait_for_work is here for Duet, which shares this sign-in.
-  tools: ["save_job", "wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
+  tools: ["save_job", "wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "report_usage", "list_agents", "get_agent", "get_health"],
   setup: {},
 };

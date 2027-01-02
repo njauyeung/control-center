@@ -9,7 +9,8 @@ export const duet: Adapter = {
   signsInFrom: [],
   // The doorbell, for when its call isn't open.
   connect: { urlLabel: "Fire URL", keyLabel: "Token", check, wake },
-  tools: ["wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "list_agents", "get_agent", "get_health"],
+  plan: "the owner's Claude plan (its session and weekly limits, not the separate Duet credit)",
+  tools: ["wait_for_work", ...QUEUE, "reply", "log_run", "save_report", "report_problem", "save_routines", "report_access", "report_usage", "list_agents", "get_agent", "get_health"],
   // The message that makes Everything listen is in channels.ts, with the rest of the wording.
   setup: { doorbell: DOORBELL },
 };

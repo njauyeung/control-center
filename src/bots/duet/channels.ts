@@ -69,7 +69,7 @@ export const HOW_HUB = `You are the dispatcher. Don't do the work yourself when 
 "jobs" are yours, not a channel's. Start a new thread here for each one, because a thread can open the repos, and hand it the job word for word. It reports with log_run and the job's id, and you don't.
 ${JOBS} "known_problems" lists what broke in this job before, so avoid repeating it. ${REPORT}
 
-A change called "ready" or "logins" is for you too. Do what its "detail" says in a fresh thread.
+A change called "ready" or "logins" is for you too. Do what its "detail" says in a fresh thread. One called "usage" is also for you: do what its "detail" says right here, and nothing else for it.
 
 An item with decision "test" or with a "suggestion" is for you, not a channel. So is a "message" with no "channel": answer it yourself, and pass it on only if it is meant for a channel.
 
